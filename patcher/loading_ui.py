@@ -295,10 +295,10 @@ class Installer:
             28, 50, text="Расследование\nначинается по-русски", anchor="nw",
             fill=TEXT, font=("Segoe UI", 24, "bold"), tags="hero_text")
         # Reserve the action row before allocating the flexible content area.
-        footer = tk.Frame(self.root, bg=BG)
-        footer.pack(side="bottom", fill="x", padx=28, pady=(10, 12))
-        versions = tk.Frame(self.root, bg=BG)
-        versions.pack(side="bottom", fill="x", padx=28)
+        self.footer = tk.Frame(self.root, bg=BG)
+        self.footer.pack(side="bottom", fill="x", padx=28, pady=(10, 12))
+        self.version_panel = tk.Frame(self.root, bg=BG)
+        self.version_panel.pack(side="bottom", fill="x", padx=28)
         body = tk.Frame(self.root, bg=BG)
         body.pack(fill="both", expand=True, padx=28, pady=(14, 6))
         top = tk.Frame(body, bg=BG)
@@ -327,7 +327,7 @@ class Installer:
                                      relief="flat", bd=0, padx=7, pady=1, font=("Segoe UI", 9),
                                      cursor="hand2")
         self._build_progress(body)
-        self.action = tk.Frame(footer, bg=GOLD, width=280, height=58)
+        self.action = tk.Frame(self.footer, bg=GOLD, width=280, height=58)
         self.action.pack(side="right")
         self.action.pack_propagate(False)
         self.spinner = tk.Canvas(self.action, width=34, height=34, bg=GOLD, highlightthickness=0)
@@ -336,7 +336,7 @@ class Installer:
                                      state="disabled", bg=GOLD, fg=BG, relief="flat",
                                      disabledforeground=BG, padx=8, font=("Segoe UI", 12, "bold"))
         self.start_button.pack(side="right", fill="both", expand=True)
-        music = tk.Frame(footer, bg=BG)
+        music = tk.Frame(self.footer, bg=BG)
         music.pack(side="left", padx=(0, 14))
         self.music_label = tk.Label(music, text="Музыка · ожидание", bg=BG, fg=MUTED,
                                     font=("Segoe UI", 9), anchor="w", bd=0, padx=0, highlightthickness=0)
@@ -353,18 +353,18 @@ class Installer:
         self.music_slider.pack(fill="x")
         for button, value in (("Home", 0), ("End", 100)):
             self.music_slider.bind(f"<{button}>", lambda e, n=value: self.music_slider.set(n) or "break")
-        tk.Button(footer, text="Журнал", command=self.show_log, bg=BG, fg=MUTED,
+        tk.Button(self.footer, text="Журнал", command=self.show_log, bg=BG, fg=MUTED,
                   relief="flat", padx=10, pady=9).pack(side="left")
-        self.folder_button = tk.Button(footer, text="Папка игры…", command=self.choose_game, state="disabled",
+        self.folder_button = tk.Button(self.footer, text="Папка игры…", command=self.choose_game, state="disabled",
                                        bg=BG, fg=MUTED, relief="flat", pady=9)
         self.folder_button.pack(side="left")
-        self.version_label = tk.Label(versions, text=self.args.release_tag or "",
+        self.version_label = tk.Label(self.version_panel, text=self.args.release_tag or "",
                                       bg=BG, fg=MUTED, font=("Segoe UI", 9))
         if self.args.release_tag:
             self.version_label.pack(fill="x", anchor="w")
         self.version_label.config(anchor="w", justify="left", width=1)
         self.version_label.bind("<Configure>", lambda e: self.version_label.config(wraplength=max(1, e.width - 4)))
-        self.version_actions = tk.Frame(versions, bg=BG)
+        self.version_actions = tk.Frame(self.version_panel, bg=BG)
         self.update_button = tk.Button(self.version_actions, command=self.update, bg=PANEL, fg=TEXT,
                                        relief="flat", padx=10, pady=3)
         self.rollback_button = tk.Button(self.version_actions, text="Вернуть предыдущую версию перевода",
@@ -548,11 +548,16 @@ class Installer:
     def refresh_versions(self):
         from aai2ru import BACKUP_DIR, load_manifest
 
-        manifest = load_manifest(self.game / BACKUP_DIR) if self.game and not self.args.preview else {}
         enabled = "normal" if not (self.busy or self.updating or self.preparing) else "disabled"
         self.folder_button.config(state=enabled)
         if not self.started:
             self.start_button.config(state=enabled if self.ready else "disabled")
+        if self.busy:
+            self.version_panel.pack_forget()
+            return
+
+        self.version_panel.pack(side="bottom", fill="x", padx=28, after=self.footer)
+        manifest = load_manifest(self.game / BACKUP_DIR) if self.game and not self.args.preview else {}
         if self.release:
             if not self.updating:
                 self.update_button.config(text="Обновить установщик")
@@ -900,7 +905,7 @@ class Installer:
             seconds = int(time.monotonic() - self.started)
             self.elapsed.config(text=f"{seconds // 60:02d}:{seconds % 60:02d}")
             if self.last_progress and time.monotonic() - self.last_progress >= 30:
-                self.subtitle.config(text=f"{self.progress_description} · новых данных о ходе работы пока нет")
+                self.subtitle.config(text=f"{self.progress_description} · Этот шаг может занять несколько минут.")
             scene = self.scenes[(seconds // 7) % len(self.scenes)] if self.scenes else None
             if scene and scene != getattr(self, "displayed_scene", None):
                 self.displayed_scene = scene

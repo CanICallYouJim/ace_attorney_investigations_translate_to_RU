@@ -130,6 +130,22 @@ class EntryPointTests(unittest.TestCase):
 
 
 class LauncherEventTests(unittest.TestCase):
+    def test_wait_hint_explains_long_step_after_30_seconds(self):
+        from loading_ui import Installer
+
+        launcher = SimpleNamespace(root=Mock(), tick=Mock(), started=100, busy=True,
+                                   last_progress=120, elapsed=Mock(), subtitle=Mock(),
+                                   progress_description="Изображения · 2 из 50", scenes=[],
+                                   update_music_status=Mock())
+        with patch("loading_ui.time.monotonic", return_value=149):
+            Installer.tick(launcher)
+        launcher.subtitle.config.assert_not_called()
+
+        with patch("loading_ui.time.monotonic", return_value=150):
+            Installer.tick(launcher)
+        launcher.subtitle.config.assert_called_once_with(
+            text="Изображения · 2 из 50 · Этот шаг может занять несколько минут.")
+
     def test_failed_ui_event_does_not_stop_later_progress(self):
         from loading_ui import Installer
 

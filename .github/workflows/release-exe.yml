@@ -85,25 +85,26 @@ jobs:
       - name: Build AAI2-RU.exe with PyInstaller
         shell: pwsh
         run: |
+          $root = (Get-Location).Path
           python -m PyInstaller `
             --onefile --windowed --noconfirm `
             --name AAI2-RU `
-            --icon patcher/assets/installer.ico `
-            --version-file version_info.txt `
-            --distpath dist/unsigned `
-            --workpath build/pyinstaller `
-            --specpath build/pyinstaller `
-            --add-data "patcher/data;data" `
-            --add-data "patcher/assets;assets" `
-            --add-data "patcher/opcodes.json;." `
+            --icon "$root\patcher\assets\installer.ico" `
+            --version-file "$root\version_info.txt" `
+            --distpath "$root\dist\unsigned" `
+            --workpath "$root\build\pyinstaller" `
+            --specpath "$root\build\pyinstaller" `
+            --add-data "$root\patcher\data;data" `
+            --add-data "$root\patcher\assets;assets" `
+            --add-data "$root\patcher\opcodes.json;." `
             --collect-all UnityPy `
             --collect-all fmod_toolkit `
             --collect-all archspec `
             --collect-all fontTools `
             --exclude-module scipy `
             --hidden-import etcpak `
-            --paths patcher `
-            patcher/aai2ru.py
+            --paths "$root\patcher" `
+            "$root\patcher\aai2ru.py"
 
       - name: Upload unsigned AAI2-RU.exe artifact
         id: upload-unsigned

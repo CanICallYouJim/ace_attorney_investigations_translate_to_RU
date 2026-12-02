@@ -14,7 +14,7 @@
 
 [![Скачать для Windows — AAI2-RU.exe](https://img.shields.io/badge/%D0%A1%D0%BA%D0%B0%D1%87%D0%B0%D1%82%D1%8C_%D0%B4%D0%BB%D1%8F_Windows-AAI2--RU.exe-2ea44f?style=for-the-badge)](https://github.com/CanICallYouJim/ace_attorney_investigations_translate_to_RU/releases/latest/download/AAI2-RU.exe)
 
-<sub>[AAI2-RU.exe](https://github.com/CanICallYouJim/ace_attorney_investigations_translate_to_RU/releases/latest/download/AAI2-RU.exe) · 91 МБ · сборка от 2026-12-02 · [что нового в выпуске](https://github.com/CanICallYouJim/ace_attorney_investigations_translate_to_RU/releases/latest)</sub>
+<sub>[AAI2-RU.exe](https://github.com/CanICallYouJim/ace_attorney_investigations_translate_to_RU/releases/latest/download/AAI2-RU.exe) · 63 МБ · сборка от 2026-12-02 · [что нового в выпуске](https://github.com/CanICallYouJim/ace_attorney_investigations_translate_to_RU/releases/latest)</sub>
 
 **После установки обязательно выберите Deutsch в настройках языка игры.**
 

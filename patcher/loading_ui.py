@@ -260,9 +260,9 @@ class Installer:
         self.last_progress = None
         self.progress_description = ""
         self.graphics_detail = None
-        self.checked_chapters = set()
         self.expanded_phases = set()
         self.reveal_job = None
+        self.jump_job = None
         self.spinner_job = None
         self.spinner_key = None
         self.hero_image = self.background = None
@@ -400,25 +400,13 @@ class Installer:
                                lambda k=key: self.show_phase(k, header_only=True))
             row.grid(row=i, column=0, sticky="nsew", pady=(0, 3))
             self.rows[key] = row
-        chapter_panel = tk.Frame(grid, bg=PANEL, padx=12, pady=4)
-        chapter_panel.grid(row=len(phases), column=0, sticky="ew", pady=(0, 4))
-        self.chapter_button = tk.Button(chapter_panel, command=self.toggle_chapters, bg=PANEL, fg=TEXT,
-                                        relief="flat", anchor="w", font=("Segoe UI", 10))
-        self.chapter_button.pack(fill="x")
-        self.chapter_details = tk.Frame(chapter_panel, bg=PANEL)
-        self.chapter_labels = {}
-        for chapter in range(1, 6):
-            label = tk.Label(self.chapter_details, text=f"Глава {chapter} · ожидание", bg=PANEL,
-                             fg=MUTED, anchor="w", font=("Segoe UI", 9))
-            label.pack(fill="x")
-            self.chapter_labels[chapter] = label
-        self.update_chapters()
         grid.columnconfigure(0, weight=1)
 
     def set_expanded_phases(self, keys):
         for key in self.expanded_phases ^ keys:
             self.rows[key].expand(key in keys)
         self.expanded_phases = keys
+        self.schedule_jump_update()
 
     def toggle_phase(self, key):
         if key in self.expanded_phases:
@@ -438,6 +426,7 @@ class Installer:
             row = self.rows[key]
             bounds = self.viewport.bbox("all")
             if not bounds or not row.winfo_ismapped():
+                self.update_jump_button()
                 return
             row_top = row.winfo_y()
             row_height = row.header.winfo_height() if header_only else row.winfo_height()
@@ -448,12 +437,45 @@ class Installer:
             elif row_top + row_height > view_top + view_height:
                 target = row_top + row_height - view_height
             else:
+                self.update_jump_button()
                 return
             self.viewport.yview_moveto(target / max(1, bounds[3]))
+            self.root.update_idletasks()
+            self.update_jump_button()
 
         if self.reveal_job is not None:
             self.root.after_cancel(self.reveal_job)
         self.reveal_job = self.root.after_idle(scroll)
+
+    def active_phase_visible(self):
+        if not self.active or self.active not in self.expanded_phases:
+            return False
+        row = self.rows[self.active]
+        if not row.winfo_ismapped():
+            return False
+        view_height = self.viewport.winfo_height()
+        if view_height <= 1:
+            return True
+        row_top = row.winfo_y()
+        row_height = row.winfo_height()
+        view_top = self.viewport.canvasy(0)
+        if row_height >= view_height:
+            return row_top <= view_top + 2 and row_top + row_height >= view_top + view_height - 2
+        return row_top >= view_top - 2 and row_top + row_height <= view_top + view_height + 2
+
+    def update_jump_button(self):
+        self.jump_job = None
+        visible = bool(self.busy and self.active) and not self.active_phase_visible()
+        if visible:
+            if not self.jump_button.winfo_manager():
+                self.jump_button.pack(side="right")
+        elif self.jump_button.winfo_manager():
+            self.jump_button.pack_forget()
+
+    def schedule_jump_update(self):
+        if self.jump_job is not None:
+            self.root.after_cancel(self.jump_job)
+        self.jump_job = self.root.after_idle(self.update_jump_button)
 
     def jump_to_phase(self):
         if self.active:
@@ -465,6 +487,8 @@ class Installer:
             self.scrollbar.grid()
         else:
             self.scrollbar.grid_remove()
+        if self.reveal_job is None:
+            self.update_jump_button()
 
     def progress_wheel(self, event):
         widget = event.widget
@@ -498,18 +522,6 @@ class Installer:
         self.background = ImageTk.PhotoImage(image)
         self.hero.itemconfigure(self.hero_background, image=self.background)
         self.background_size = size
-
-    def update_chapters(self):
-        arrow = "▾" if self.chapter_details.winfo_manager() else "▸"
-        self.chapter_button.config(text=f"{arrow}  Данные глав · проверено {len(self.checked_chapters)} из 5")
-
-    def toggle_chapters(self):
-        if self.chapter_details.winfo_manager():
-            self.chapter_details.pack_forget()
-        else:
-            self.chapter_details.pack(fill="x")
-            self.root.after_idle(lambda: self.viewport.yview_moveto(1))
-        self.update_chapters()
 
     def check_updates(self):
         self.root.after(CHECK_INTERVAL_MS, self.check_updates)
@@ -640,10 +652,6 @@ class Installer:
             self.ready = False
             self.preparing = True
             self.reset_progress()
-            self.checked_chapters.clear()
-            self.update_chapters()
-            for chapter, label in self.chapter_labels.items():
-                label.config(text=f"Глава {chapter} · ожидание", fg=MUTED)
             self.title.config(text="Ищем установленную игру")
             self.subtitle.config(text="")
             self.summary.config(text="Подготовка")
@@ -778,11 +786,7 @@ class Installer:
             self.folder_button.config(state="normal")
             self.refresh_versions()
         elif kind == "chapter":
-            chapter, count = event["chapter"], event["count"]
-            self.checked_chapters.add(chapter)
-            self.update_chapters()
-            self.chapter_labels[chapter].config(text=f"Глава {chapter} · {count:,} записей".replace(",", " "), fg=CYAN)
-            self.append_log(f"Глава {chapter}: данные проверены, записей {count}.")
+            self.append_log(f"Глава {event['chapter']}: данные проверены, записей {event['count']}.")
         elif kind == "data_error":
             self.preparing = False
             self.ready = self.data_ok = False
@@ -801,7 +805,6 @@ class Installer:
             row.set_state("В работе", active=True)
             row.bar.config(mode="indeterminate")
             row.bar.start()
-            self.jump_button.pack(side="right")
             if not self.expanded_phases:
                 self.open_phase(key)
             else:
@@ -858,8 +861,6 @@ class Installer:
             action = "Откат" if self.rollback else "Установка"
             self.append_log("Предпросмотр завершён." if self.args.preview else
                             f"{action}: {'готово' if not self.code else 'ошибка'}.")
-            if self.audio:
-                self.audio.stop()
             self.overall.stop()
             self.overall.config(mode="determinate")
             for row in self.rows.values():
@@ -885,6 +886,8 @@ class Installer:
             self.subtitle.config(text=message)
             if not self.code:
                 self.overall["value"] = 100
+                if self.audio:
+                    self.audio.play_complete()
             self.start_button.config(text="Закрыть", state="normal", command=self.close)
             self.refresh_versions()
 

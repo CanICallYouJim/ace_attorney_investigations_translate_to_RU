@@ -269,6 +269,7 @@ def main() -> int:
         if args.tag and stats.get("tag") != tag:
             stats["tag"] = tag
             sync_json(data_out / "version.json", stats)
+        write_showcase(out, stats)
         print("данные и графика: без изменений (--fast)")
     else:
         from build_installer_icon import build as build_icon
@@ -400,6 +401,9 @@ def write_showcase(out: Path, stats: dict) -> None:
 
     (out / "README.md").write_text(text, encoding="utf-8", newline="\n")
     shutil.copy2(SHOWCASE / "LICENSE", out / "LICENSE")
+    policy = SHOWCASE / "CODE_SIGNING_POLICY.md"
+    if policy.exists():
+        shutil.copy2(policy, out / "CODE_SIGNING_POLICY.md")
     github_src = SHOWCASE / ".github"
     if github_src.is_dir():
         shutil.copytree(github_src, out / ".github", dirs_exist_ok=True)

@@ -9,11 +9,61 @@ from __future__ import annotations
 import array
 import ctypes
 import io
+import math
 import sys
 import threading
 import traceback
 import wave
 from pathlib import Path
+
+
+def _synthesize_chime(rate: int, channels: int) -> array.array:
+    """Short triumphant chime (C5-E5-G5-C6) in PCM16, interleaved for ``channels``."""
+    notes = (
+        (0.00, 0.55, 523.25, 0.24),
+        (0.11, 0.60, 659.25, 0.24),
+        (0.22, 0.70, 783.99, 0.26),
+        (0.35, 1.85, 1046.50, 0.36),
+        (0.35, 1.85, 523.25, 0.16),
+        (0.35, 1.85, 783.99, 0.14),
+    )
+    total_frames = max(1, round(2.3 * rate))
+    try:
+        import numpy as np
+
+        mix = np.zeros(total_frames, dtype=np.float64)
+        for start_s, dur_s, freq, amp in notes:
+            i0 = round(start_s * rate)
+            n = min(round(dur_s * rate), total_frames - i0)
+            if n <= 0:
+                continue
+            t = np.arange(n, dtype=np.float64) / rate
+            attack = np.minimum(1.0, t / 0.012)
+            decay = np.exp(-3.2 * t / dur_s)
+            wave_val = np.sin(2.0 * math.pi * freq * t) + 0.25 * np.sin(4.0 * math.pi * freq * t)
+            mix[i0:i0 + n] += amp * attack * decay * wave_val
+        mono = np.clip(np.round(mix * 24000.0), -32768, 32767).astype(np.int16)
+        if channels > 1:
+            mono = np.repeat(mono, channels)
+        out = array.array("h")
+        out.frombytes(mono.tobytes())
+        return out
+    except Exception:
+        mix = [0.0] * total_frames
+        two_pi = 2.0 * math.pi
+        for start_s, dur_s, freq, amp in notes:
+            i0 = round(start_s * rate)
+            n = min(round(dur_s * rate), total_frames - i0)
+            for k in range(n):
+                t = k / rate
+                env = min(1.0, t / 0.012) * math.exp(-3.2 * t / dur_s)
+                mix[i0 + k] += amp * env * (math.sin(two_pi * freq * t) + 0.25 * math.sin(2.0 * two_pi * freq * t))
+        out = array.array("h")
+        for val in mix:
+            sample = max(-32768, min(32767, round(val * 24000.0)))
+            for _ in range(channels):
+                out.append(sample)
+        return out
 
 
 class _WavePlayer:
@@ -41,7 +91,13 @@ class _WavePlayer:
             self.pcm = source.readframes(frames)
         if not self.pcm:
             raise ValueError("Звуковая дорожка пуста.")
+        self.channels = channels
+        self.rate = rate
         self.offset = 0
+        self.chime_pcm: array.array | None = None
+        self.chime_pos = 0
+        self.duck_total = 0
+        self.duck_pos = 0
         block_size = max(1, rate // 40) * channels * width
         self.format = Format(1, channels, rate, rate * channels * 2,
                              channels * 2, 16, 0)
@@ -67,6 +123,24 @@ class _WavePlayer:
         if code:
             raise RuntimeError(f"Аудиоустройство недоступно (WinMM {code}).")
 
+    def trigger_chime(self, duck_seconds: float = 5.0) -> None:
+        self.chime_pcm = _synthesize_chime(self.rate, self.channels)
+        self.chime_pos = 0
+        self.duck_total = max(0, round(duck_seconds * self.rate))
+        self.duck_pos = 0
+
+    def _duck_gain(self, frame: int) -> float:
+        if self.duck_total <= 0 or frame >= self.duck_total:
+            return 1.0
+        fade_down = max(1, round(0.15 * self.rate))
+        fade_up = max(1, round(1.2 * self.rate))
+        floor = 0.05
+        if frame < fade_down:
+            return 1.0 - (1.0 - floor) * (frame / fade_down)
+        if frame >= self.duck_total - fade_up:
+            return floor + (1.0 - floor) * ((frame - (self.duck_total - fade_up)) / fade_up)
+        return floor
+
     def _next_block(self, size: int, volume: float) -> bytes:
         end = self.offset + size
         block = self.pcm[self.offset:end]
@@ -75,12 +149,45 @@ class _WavePlayer:
             loops, tail = divmod(remaining, len(self.pcm))
             block += self.pcm * loops + self.pcm[:tail]
         self.offset = end % len(self.pcm)
+        chime_pcm = getattr(self, "chime_pcm", None)
+        duck_total = getattr(self, "duck_total", 0)
+        duck_pos = getattr(self, "duck_pos", 0)
+        ducking = duck_pos < duck_total
+        has_chime = chime_pcm is not None and self.chime_pos < len(chime_pcm)
+        if not ducking and not has_chime:
+            if volume == 0:
+                return bytes(size)
+            if volume == 1:
+                return block
+            samples = array.array("h", block)
+            return array.array("h", (round(sample * volume) for sample in samples)).tobytes()
         if volume == 0:
+            frames = size // (2 * self.channels)
+            if ducking:
+                self.duck_pos = min(duck_total, duck_pos + frames)
+            if has_chime:
+                self.chime_pos = min(len(chime_pcm), self.chime_pos + frames * self.channels)
+                if self.chime_pos >= len(chime_pcm):
+                    self.chime_pcm = None
             return bytes(size)
-        if volume == 1:
-            return block
         samples = array.array("h", block)
-        return array.array("h", (round(sample * volume) for sample in samples)).tobytes()
+        ch = self.channels
+        frames = len(samples) // ch
+        out = array.array("h", [0] * len(samples))
+        for f in range(frames):
+            gain = volume * (self._duck_gain(duck_pos + f) if ducking else 1.0)
+            base = f * ch
+            for c in range(ch):
+                val = samples[base + c] * gain
+                if has_chime and self.chime_pos < len(chime_pcm):
+                    val += chime_pcm[self.chime_pos] * volume
+                    self.chime_pos += 1
+                out[base + c] = max(-32768, min(32767, round(val)))
+        if ducking:
+            self.duck_pos = min(duck_total, duck_pos + frames)
+        if chime_pcm is not None and self.chime_pos >= len(chime_pcm):
+            self.chime_pcm = None
+        return out.tobytes()
 
     def pump(self, volume: float) -> None:
         for buffer, header in self.blocks:
@@ -116,6 +223,7 @@ class LoadingAudio:
         self._lock = threading.RLock()
         self._cancel: threading.Event | None = None
         self._thread: threading.Thread | None = None
+        self._pending_chime: float | None = None
 
     def start(self, game_root: str | Path) -> None:
         """Start loading immediately; never block the Tk event loop."""
@@ -167,6 +275,11 @@ class LoadingAudio:
                     player.pump(self.volume)
                     self.available = True
                 while not cancel.wait(.01):
+                    with self._lock:
+                        duck = self._pending_chime
+                        self._pending_chime = None
+                    if duck is not None:
+                        player.trigger_chime(duck)
                     player.pump(self.volume)
             finally:
                 player.close()
@@ -180,6 +293,12 @@ class LoadingAudio:
 
     def set_volume(self, volume: float) -> None:
         self.volume = max(0.0, min(1.0, volume))
+
+    def play_complete(self, duck_seconds: float = 5.0) -> None:
+        """Play a short completion chime while ducking background music."""
+        with self._lock:
+            if self.available:
+                self._pending_chime = duck_seconds
 
     def stop(self) -> None:
         """Stop sound immediately; decoding and cleanup finish asynchronously."""

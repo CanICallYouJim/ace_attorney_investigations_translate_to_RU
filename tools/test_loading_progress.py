@@ -195,6 +195,77 @@ class LauncherEventTests(unittest.TestCase):
         self.assertIn("MemoryError", events.get_nowait()["text"])
         self.assertEqual(events.get_nowait(), {"kind": "finished", "code": 1, "failure": "memory"})
 
+    def test_jump_button_shows_only_when_active_phase_is_hidden(self):
+        from loading_ui import Installer
+
+        row = SimpleNamespace(
+            winfo_ismapped=lambda: True,
+            winfo_y=lambda: 40,
+            winfo_height=lambda: 90,
+        )
+        viewport = SimpleNamespace(winfo_height=lambda: 260, canvasy=lambda _: 0)
+        jump_button = Mock()
+        jump_button.winfo_manager.return_value = ""
+        launcher = SimpleNamespace(
+            busy=True, active="scripts", expanded_phases={"scripts"},
+            rows={"scripts": row}, viewport=viewport, jump_button=jump_button,
+            jump_job=None,
+        )
+        launcher.active_phase_visible = lambda: Installer.active_phase_visible(launcher)
+
+        # Active phase expanded and in view -> stays hidden.
+        Installer.update_jump_button(launcher)
+        jump_button.pack.assert_not_called()
+
+        # Active phase collapsed -> shown.
+        launcher.expanded_phases = set()
+        Installer.update_jump_button(launcher)
+        jump_button.pack.assert_called_once_with(side="right")
+
+        # Active phase expanded again and in view -> hidden.
+        jump_button.winfo_manager.return_value = "pack"
+        launcher.expanded_phases = {"scripts"}
+        Installer.update_jump_button(launcher)
+        jump_button.pack_forget.assert_called_once_with()
+
+        # Scrolled past active phase -> shown.
+        jump_button.pack.reset_mock()
+        jump_button.winfo_manager.return_value = ""
+        viewport.canvasy = lambda _: 120
+        Installer.update_jump_button(launcher)
+        jump_button.pack.assert_called_once_with(side="right")
+
+        # Not busy -> hidden even if active is still set (e.g. after error).
+        jump_button.pack_forget.reset_mock()
+        jump_button.winfo_manager.return_value = "pack"
+        launcher.busy = False
+        Installer.update_jump_button(launcher)
+        jump_button.pack_forget.assert_called_once_with()
+
+    def test_chapter_event_only_logs_without_stage_panel(self):
+        from loading_ui import Installer
+
+        launcher = SimpleNamespace(append_log=Mock())
+        Installer.handle(launcher, {"kind": "chapter", "chapter": 2, "count": 1234})
+        launcher.append_log.assert_called_once_with("Глава 2: данные проверены, записей 1234.")
+
+    def test_finished_keeps_music_playing(self):
+        from loading_ui import Installer
+
+        audio = Mock()
+        overall = Mock()
+        overall.__setitem__ = Mock()
+        launcher = SimpleNamespace(
+            busy=True, code=0, spinner=Mock(), spinner_job=None, root=Mock(),
+            jump_button=Mock(), action=Mock(), start_button=Mock(), rollback=False,
+            args=SimpleNamespace(preview=False), append_log=Mock(), audio=audio,
+            overall=overall, rows={}, active=None, title=Mock(), subtitle=Mock(),
+            close=Mock(), refresh_versions=Mock(),
+        )
+        Installer.handle(launcher, {"kind": "finished", "code": 0})
+        audio.stop.assert_not_called()
+        audio.play_complete.assert_called_once_with()
+
 
 class LauncherAudioTests(unittest.TestCase):
     def test_gain_changes_keep_playback_position_and_wrap(self):
@@ -206,6 +277,24 @@ class LauncherAudioTests(unittest.TestCase):
         self.assertEqual(list(array.array("h", player._next_block(4, .35))), [350, -700])
         self.assertEqual(player._next_block(2, 0), b"\x00\x00")
         self.assertEqual(list(array.array("h", player._next_block(4, 1))), [-4000, 1000])
+
+    def test_completion_chime_ducks_music_and_restores_gain(self):
+        from loading_audio import _WavePlayer
+
+        player = _WavePlayer.__new__(_WavePlayer)
+        player.rate = 1000
+        player.channels = 1
+        player.pcm = array.array("h", [10000] * 1000).tobytes()
+        player.offset = 0
+        player.trigger_chime(duck_seconds=5.0)
+        # During the middle of the 5s window, music gain is ducked down to 5%.
+        self.assertLess(player._duck_gain(2000), 0.1)
+        # After 5s, music returns to full gain (1.0).
+        self.assertEqual(player._duck_gain(5000), 1.0)
+        # Block mixes chime and respects volume=0 mute.
+        mixed = array.array("h", player._next_block(200, 0.5))
+        self.assertEqual(len(mixed), 100)
+        self.assertEqual(player._next_block(20, 0), b"\x00" * 20)
 
 
 if __name__ == "__main__":

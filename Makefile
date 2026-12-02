@@ -35,7 +35,7 @@ SELFTEST_ARGS ?=
 
 .DEFAULT_GOAL := help
 .PHONY: help check check-full selftest build install graphics graphics-ru graphics-new plates splash titles titles-chess notes layers restore \
-        status patch patch-check uninstall release publish extract review-pack clean tidy
+        status patch patch-check uninstall release exe-fast publish extract review-pack clean tidy
 
 help:                ## показать этот список
 	@$(PY) tools/mk.py
@@ -112,6 +112,9 @@ uninstall:           ## откатить патчер: вернуть ориги
 
 release: check layers ## собрать дерево витрины и AAI2-RU.exe в dist/release
 	$(PY) tools/publish_release.py --exe $(RELEASE_ARGS)
+
+exe-fast:            ## быстро пересобрать AAI2-RU.exe: обновить только .py, данные и кеш не трогать
+	$(PY) tools/publish_release.py --exe --fast $(RELEASE_ARGS)
 
 publish:             ## перенести собранное в ветку main и отправить на GitHub
 	$(PY) tools/publish_branch.py --push $(PUBLISH_ARGS)

@@ -20,6 +20,8 @@ gh-pages. Иначе витрина неминуемо разойдётся с �
 
     python tools/publish_release.py                  # собрать дерево
     python tools/publish_release.py --exe            # плюс собрать AAI2-RU.exe
+    python tools/publish_release.py --exe --fast     # обновить только .py и пересобрать .exe по кешу
+    python tools/publish_release.py --exe --clean    # полная чистая пересборка без кеша
     python tools/publish_release.py --out D:/release
 """
 from __future__ import annotations
@@ -111,6 +113,27 @@ def slim_strings() -> tuple[dict, dict]:
            {"strings_total": total, "strings_done": done}
 
 
+def copy_if_changed(src: Path, dst: Path) -> bool:
+    """Копировать файл только если содержимое или время изменились."""
+    if dst.exists():
+        s, d = src.stat(), dst.stat()
+        if s.st_size == d.st_size and (s.st_mtime_ns == d.st_mtime_ns or src.read_bytes() == dst.read_bytes()):
+            return False
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(src, dst)
+    return True
+
+
+def sync_json(path: Path, data: object) -> bool:
+    """Записать JSON только при изменении содержимого, сохраняя mtime неизменным."""
+    raw = (json.dumps(data, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+    if path.exists() and path.read_bytes() == raw:
+        return False
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(raw)
+    return True
+
+
 def copy_layers(dest: Path) -> int:
     """Слой русских надписей — в данные патчера. Устаревший слой не везём.
 
@@ -129,12 +152,17 @@ def copy_layers(dest: Path) -> int:
     if not manifest or not manifest["pictures"]:
         return 0
     dest.mkdir(parents=True, exist_ok=True)
-    save_json(dest / "manifest.json", manifest)
+    sync_json(dest / "manifest.json", manifest)
+    expected = {dest / "manifest.json"}
     for entry in manifest["pictures"]:
         for rel in (entry.get("layer"), entry.get("mask")):
             if rel:
-                (dest / rel).parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(FOLDER / rel, dest / rel)
+                target = dest / rel
+                expected.add(target)
+                copy_if_changed(FOLDER / rel, target)
+    for existing in list(dest.rglob("*")):
+        if existing.is_file() and existing not in expected:
+            existing.unlink()
     size = sum(p.stat().st_size for p in dest.rglob("*") if p.is_file())
     print(f"слой русских надписей: картинок {len(manifest['pictures'])}, {size / 1024:.0f} КБ")
     return len(manifest["pictures"])
@@ -198,6 +226,10 @@ def main() -> int:
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--out", type=Path, default=DEFAULT_OUT, help="куда собирать")
     ap.add_argument("--exe", action="store_true", help="собрать ещё и .exe через PyInstaller")
+    ap.add_argument("--fast", action="store_true",
+                    help="обновить только код патчера, оставив уже собранные данные и графику")
+    ap.add_argument("--clean", action="store_true",
+                    help="очистить дерево и кеш PyInstaller перед сборкой")
     ap.add_argument("--tag", help="тег выпуска, например v2026-11-27.1")
     args = ap.parse_args()
 
@@ -210,53 +242,68 @@ def main() -> int:
 
     out = args.out
     patcher_out = out / "patcher"
-    if patcher_out.exists():
+    if args.clean and patcher_out.exists():
         shutil.rmtree(patcher_out)
     data_out = patcher_out / "data"
-    data_out.mkdir(parents=True)
+    data_out.mkdir(parents=True, exist_ok=True)
 
     modules = module_closure(ENTRY)
-    print(f"модулей: {len(modules)}")
-    for path in modules:
-        shutil.copy2(path, patcher_out / path.name)
+    wanted_py = {path.name for path in modules}
+    for stale_py in patcher_out.glob("*.py"):
+        if stale_py.name not in wanted_py:
+            stale_py.unlink()
+    updated = [path for path in modules if copy_if_changed(path, patcher_out / path.name)]
+    print(f"модулей: {len(modules)} (обновлено: {len(updated)})")
+    for path in updated:
         print(f"   {path.parent.name}/{path.name}")
-
-    from build_installer_icon import build as build_icon
-    build_icon()
-    (patcher_out / "assets").mkdir(exist_ok=True)
-    for name in ("installer.ico", "installer.png", "installer.json"):
-        shutil.copy2(PATCHER / "assets" / name, patcher_out / "assets" / name)
 
     # Таблица опкодов — не документация, а данные разбора: без неё tps.py
     # не прочитает ни одной реплики. Ложится рядом с модулями, там её и ищет.
-    shutil.copy2(DOCS / "opcodes.json", patcher_out / "opcodes.json")
+    copy_if_changed(DOCS / "opcodes.json", patcher_out / "opcodes.json")
 
-    entries, stats = slim_entries()
-    for case, rows in entries.items():
-        name = "common.json" if case == 0 else f"case{case}.json"
-        save_json(data_out / name, {"case": case, "entries": rows})
-    strings, more = slim_strings()
-    save_json(data_out / "strings.json", strings)
-    stats |= more
-    stats["pictures_done"] = copy_layers(data_out / "graphics_layers")
-    stats |= graphics_progress(
-        load_json(WORK / "localized_assets.json")["families"],
-        load_json(data_out / "graphics_layers" / "manifest.json"),
-        load_json(WORK / "graphics_ru" / "coverage.json"))
+    fast_ready = (args.fast and not args.clean
+                  and (data_out / "version.json").exists()
+                  and (patcher_out / "assets" / "installer.ico").exists())
+    if fast_ready:
+        stats = load_json(data_out / "version.json")
+        if args.tag and stats.get("tag") != tag:
+            stats["tag"] = tag
+            sync_json(data_out / "version.json", stats)
+        print("данные и графика: без изменений (--fast)")
+    else:
+        from build_installer_icon import build as build_icon
+        build_icon()
+        (patcher_out / "assets").mkdir(exist_ok=True)
+        for name in ("installer.ico", "installer.png", "installer.json"):
+            copy_if_changed(PATCHER / "assets" / name, patcher_out / "assets" / name)
 
-    stats |= {
-        "built": built,
-        "tag": tag,
-        "unitypy": version_of("UnityPy"),
-        "fonttools": version_of("fonttools"),
-    }
-    save_json(data_out / "version.json", stats)
-    (patcher_out / "requirements.txt").write_text(
-        REQUIREMENTS.format(unitypy=stats["unitypy"], fonttools=stats["fonttools"]),
-        encoding="utf-8")
+        entries, stats = slim_entries()
+        for case, rows in entries.items():
+            name = "common.json" if case == 0 else f"case{case}.json"
+            sync_json(data_out / name, {"case": case, "entries": rows})
+        strings, more = slim_strings()
+        sync_json(data_out / "strings.json", strings)
+        stats |= more
+        stats["pictures_done"] = copy_layers(data_out / "graphics_layers")
+        stats |= graphics_progress(
+            load_json(WORK / "localized_assets.json")["families"],
+            load_json(data_out / "graphics_layers" / "manifest.json"),
+            load_json(WORK / "graphics_ru" / "coverage.json"))
 
-    write_showcase(out, stats)
-    write_graphics_bar(out, stats)
+        stats |= {
+            "built": built,
+            "tag": tag,
+            "unitypy": version_of("UnityPy"),
+            "fonttools": version_of("fonttools"),
+        }
+        sync_json(data_out / "version.json", stats)
+        req_text = REQUIREMENTS.format(unitypy=stats["unitypy"], fonttools=stats["fonttools"])
+        req_path = patcher_out / "requirements.txt"
+        if not req_path.exists() or req_path.read_text(encoding="utf-8") != req_text:
+            req_path.write_text(req_text, encoding="utf-8")
+
+        write_showcase(out, stats)
+        write_graphics_bar(out, stats)
 
     size = sum(p.stat().st_size for p in patcher_out.rglob("*") if p.is_file())
     print(f"\nреплик:  {stats['segments_done']} из {stats['segments_total']}")
@@ -264,7 +311,7 @@ def main() -> int:
     print(f"дерево:  {out}  ({size / 2**20:.1f} МБ)")
 
     if args.exe:
-        code = build_exe(patcher_out, out)
+        code = build_exe(patcher_out, out, clean=args.clean)
         if code == 0:
             # An old executable may have filled exe_mb before this rebuild.
             # Render again using the size of the executable actually published.
@@ -353,6 +400,9 @@ def write_showcase(out: Path, stats: dict) -> None:
 
     (out / "README.md").write_text(text, encoding="utf-8", newline="\n")
     shutil.copy2(SHOWCASE / "LICENSE", out / "LICENSE")
+    github_src = SHOWCASE / ".github"
+    if github_src.is_dir():
+        shutil.copytree(github_src, out / ".github", dirs_exist_ok=True)
     # {{exe_mb}} закрывается позже, после сборки .exe — он тут не остаток.
     left = [m for m in re.findall(r"\{\{[^}]+\}\}", text) if m != "{{exe_mb}}"]
     if left:
@@ -390,16 +440,68 @@ def version_of(package: str) -> str:
         return "0"
 
 
-def build_exe(patcher_out: Path, out: Path) -> int:
+def write_version_info(work: Path, patcher_out: Path) -> Path:
+    """Windows PE version metadata for AAI2-RU.exe (helps SmartScreen/AV reputation)."""
+    info = load_json(patcher_out / "data" / "version.json", default={}) or {}
+    tag = str(info.get("tag") or "v0.0.0")
+    m = re.match(r"^v(\d{4})-(\d{1,2})-(\d{1,2})(?:\.(\d+))?$", tag)
+    ver = tuple(int(g or 0) for g in m.groups()) if m else (1, 0, 0, 0)
+    ver_str = ".".join(str(x) for x in ver)
+    target = work / "version_info.txt"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    content = f"""# UTF-8
+VSVersionInfo(
+  ffi=FixedFileInfo(
+    filevers={ver},
+    prodvers={ver},
+    mask=0x3f,
+    flags=0x0,
+    OS=0x40004,
+    fileType=0x1,
+    subtype=0x0,
+    date=(0, 0),
+  ),
+  kids=[
+    StringFileInfo([
+      StringTable(
+        '040904B0',
+        [
+          StringStruct('CompanyName', 'CanICallYouJim'),
+          StringStruct('FileDescription', 'Ace Attorney Investigations 2 Russian Patcher'),
+          StringStruct('FileVersion', '{ver_str}'),
+          StringStruct('InternalName', '{EXE_NAME}'),
+          StringStruct('LegalCopyright', 'MIT License (patcher code)'),
+          StringStruct('OriginalFilename', '{EXE_NAME}.exe'),
+          StringStruct('ProductName', 'AAI2 Russian Localization'),
+          StringStruct('ProductVersion', '{tag}'),
+        ],
+      )
+    ]),
+    VarFileInfo([VarStruct('Translation', [1033, 1200])]),
+  ],
+)
+"""
+    raw = content.encode("utf-8")
+    if not target.exists() or target.read_bytes() != raw:
+        target.write_bytes(raw)
+    return target
+
+
+def build_exe(patcher_out: Path, out: Path, *, clean: bool = False) -> int:
     """PyInstaller: один оконный EXE со встроенными данными."""
     # PyInstaller resolves data paths against its spec directory.
     patcher_out, out = patcher_out.resolve(), out.resolve()
-    work = out / ".build"
+    work = out.parent / ".build" / out.name
+    if clean and work.exists():
+        shutil.rmtree(work, ignore_errors=True)
+    version_file = write_version_info(work, patcher_out)
     cmd = [
         sys.executable, "-m", "PyInstaller",
-        "--onefile", "--windowed", "--clean", "--noconfirm",
+        "--onefile", "--windowed", "--noconfirm",
+        *(["--clean"] if clean else []),
         "--name", EXE_NAME,
         "--icon", str(patcher_out / "assets" / "installer.ico"),
+        "--version-file", str(version_file),
         "--distpath", str(out),
         "--workpath", str(work),
         "--specpath", str(work),
@@ -418,6 +520,9 @@ def build_exe(patcher_out: Path, out: Path) -> int:
         # etcpak выбирает BC7-кодек через archspec; его JSON тоже нужны в EXE.
         "--collect-all", "archspec",
         "--collect-all", "fontTools",
+        # --collect-all fontTools тянет fontTools.varLib.interpolatableHelpers -> scipy (+67 МБ),
+        # хотя патчер использует только TTFont и pens.
+        "--exclude-module", "scipy",
         # etcpak UnityPy импортирует изнутри функции, в момент упаковки BC7.
         # Без явного имени анализатор может его пропустить, и русские картинки
         # у игрока лягут несжатыми — вчетверо тяжелее.
@@ -425,6 +530,7 @@ def build_exe(patcher_out: Path, out: Path) -> int:
         "--paths", str(patcher_out),
         str(patcher_out / f"{ENTRY}.py"),
     ]
+    started = time.monotonic()
     print("\n" + " ".join(cmd[:8]) + " ...")
     result = subprocess.run(cmd)
     if result.returncode:
@@ -432,15 +538,16 @@ def build_exe(patcher_out: Path, out: Path) -> int:
         return result.returncode
 
     exe = out / f"{EXE_NAME}.exe"
-    print(f"\n-> {exe}  ({exe.stat().st_size / 2**20:.1f} МБ)")
-    shutil.rmtree(work, ignore_errors=True)
+    elapsed = time.monotonic() - started
+    print(f"\n-> {exe}  ({exe.stat().st_size / 2**20:.1f} МБ, {elapsed:.1f} с)")
 
     # Размер .exe подставляется после сборки: в README он должен быть замером,
     # а не обещанием. Заодно это последняя незакрытая подстановка — проверка
     # на остатки в write_showcase про неё знает и ругаться перестанет.
     readme = out / "README.md"
-    readme.write_text(readme.read_text(encoding="utf-8").replace(
-        "{{exe_mb}}", f"{exe.stat().st_size / 2**20:.0f}"), encoding="utf-8", newline="\n")
+    if readme.exists():
+        readme.write_text(readme.read_text(encoding="utf-8").replace(
+            "{{exe_mb}}", f"{exe.stat().st_size / 2**20:.0f}"), encoding="utf-8", newline="\n")
     return 0
 
 

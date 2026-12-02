@@ -56,14 +56,15 @@ import shutil
 import sys
 from collections import defaultdict
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 
 import UnityPy
 from PIL import Image
 
-from common import BACKUP, BUNDLES, WORK, game_is_running
+from common import BACKUP, BUNDLES, CATALOG, WORK, game_is_running
 from layer_localized import (SPLASH_PNGS, index, material_layer, material_specs, original,
                              recipes, splash_jobs, stored_flipped)
-from picture_layer import (FLIP, leaf, splash_prefabs, sprites_by_key, texture_of,
+from picture_layer import (FLIP, Shipment, TextureRouting, leaf, splash_prefabs, sprites_by_key, texture_of,
                            write_bundle, write_material, write_splash)
 from plates import table_rows
 from swap_localized import BUILD, IMAGE_TABLE_BUNDLE, plan_env, register_backup, swap_image_table
@@ -130,6 +131,9 @@ def patch(bundle_name: str, jobs: list[tuple[str, Path]], raw: bool,
         pictures[key] = img
     pairs = plan_env(env, pictures)
     pairs = [(g, e) for g, e in pairs if g not in material_keys]
+    pairs.extend((e["key"], e["source"]) for e in
+                 Shipment().aliases_by_bundle.get(bundle_name.split("_assets_all_")[0], [])
+                 if e["source"] in env.container)
     for spec, atlas in splashes:
         # Заставку игра берёт из немецкого префаба, и его адрес подмене не отдаётся:
         # уведи его на английский — на экране снова встанет `Rebuttal` (`Investigation Begin`).
@@ -138,6 +142,39 @@ def patch(bundle_name: str, jobs: list[tuple[str, Path]], raw: bool,
         notes += write_splash(env, spec, atlas, raw)
     blob, more = write_bundle(env, pairs, pictures, raw)
     return blob, notes + more, plates
+
+
+def install_texture_routing() -> None:
+    """Install catalog and tuning changes for textures already in the live bundles."""
+    if not CATALOG.is_file():
+        return
+    shipment = Shipment()
+    routing = TextureRouting(CATALOG, BUNDLES)
+    for tag in shipment.by_bundle:
+        live = next(BUNDLES.glob(f"{tag}_assets_all_*.bundle"), None)
+        if live is not None:
+            routing.inspect(live, shipment.routing_entries(tag))
+    for target, blob, note in routing.changes():
+        if game_is_running():
+            sys.exit("GK12.exe запущен — закрой игру, файлы бандлов заблокированы.")
+        if target == CATALOG:
+            if not (BACKUP / CATALOG.name).is_file():
+                sys.exit("Перед изменением маршрутов текстур нужен оригинал catalog.json в backup/.")
+        else:
+            register_backup(target.name, target)
+        BUILD.mkdir(parents=True, exist_ok=True)
+        out = BUILD / target.name
+        out.write_bytes(blob)
+        # Catalog and tuning are both read at startup. A failed copy must
+        # leave the previous complete file in place, including on other drives.
+        with NamedTemporaryFile(prefix=".aai2-routing-", dir=target.parent, delete=False) as stream:
+            staged = Path(stream.name)
+        try:
+            shutil.copy2(out, staged)
+            staged.replace(target)
+        finally:
+            staged.unlink(missing_ok=True)
+        print(f"  {target.name}: {note}")
 
 
 def plate_table(plates: list[str], install: bool) -> None:
@@ -248,6 +285,8 @@ def main() -> None:
             print("      установлен")
     if plates:
         plate_table(plates, args.install)
+    if args.install:
+        install_texture_routing()
 
 
 if __name__ == "__main__":

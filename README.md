@@ -1,5 +1,10 @@
 # Русская локализация Ace Attorney Investigations 2
 
+В [v2026-11-27](https://github.com/CanICallYouJim/ace_attorney_investigations_translate_to_RU/releases/tag/v2026-11-27)
+добавлены проверка обновлений и откат перевода в установщике, исправлены
+инициалы П/Ш и показ русской графики в 21 месте. Для перехода с прежнего
+выпуска скачайте новый `AAI2-RU.exe` со страницы релиза.
+
 В [v2026-11-16](https://github.com/CanICallYouJim/ace_attorney_investigations_translate_to_RU/releases/tag/v2026-11-16)
 обновлены витрина, инструкция по выбору языка и восемь изображений. Установщик и ролик
 доступны в файлах выпуска. [Витрина для игроков](https://github.com/CanICallYouJim/ace_attorney_investigations_translate_to_RU/tree/main).
@@ -208,6 +213,8 @@ Game Text → Deutsch** и подтвердите кнопкой **Yes**. Это
 Маркер — файл `GK12.exe` и папка `GK12_Data`; Steam для поиска не требуется.
 Долгий обход показывает прогресс, недоступные папки пропускает, сетевые диски
 не сканирует. Явный путь: `AAI2-RU.exe --game-path "D:\Games\папка игры"`.
+В графическом окне можно скачать новый установщик и после обновления
+вернуть предыдущую версию перевода.
 Описание установки — [`release/README.md`](release/README.md),
 устройство патчера — [`docs/release.md`](docs/release.md).
 

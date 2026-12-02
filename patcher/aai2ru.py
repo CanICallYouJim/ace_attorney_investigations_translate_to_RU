@@ -548,10 +548,15 @@ def parse_args(argv=None):
 
 
 def main(argv=None) -> int:
+    arguments = sys.argv[1:] if argv is None else argv
+    packaged_windows = sys.platform == "win32" and getattr(sys, "frozen", False)
+    if packaged_windows and arguments:
+        from win_console import open_console
+
+        open_console()
     setup_console()
     args = parse_args(argv)
 
-    arguments = sys.argv[1:] if argv is None else argv
     if args.gui or args.preview or (not arguments and sys.platform == "win32"):
         if args.console or args.check or args.uninstall or args.build_only or args.bundle:
             return fail("--gui/--preview несовместимы с консольными режимами проверки, сборки и отката.")
@@ -577,6 +582,10 @@ def main(argv=None) -> int:
                 say = original
 
         return launch(args, gui_run)
+
+    if packaged_windows and sys.stdout is None and sys.stderr is None:
+        open_console(allocate=True)
+        setup_console()
 
     say()
     say("  Русская локализация Ace Attorney Investigations 2")

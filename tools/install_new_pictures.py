@@ -52,7 +52,7 @@ import UnityPy
 from PIL import Image
 
 from common import BACKUP, BUNDLES, WORK, game_is_running, load_json, save_json, sha256
-from inject_localized import load_splashes, patch
+from inject_localized import install_texture_routing, load_splashes, patch
 from layer_localized import index, material_specs, original, stored_flipped
 from picture_layer import FLIP, german_object, model_texture, sprites_by_key, write_bundle
 from swap_localized import BUILD, MANIFEST, plan_env, register_backup
@@ -195,6 +195,8 @@ def main() -> int:
               + ", ".join(sorted({n for n, _ in items})))
     if not todo and not whole:
         print("все русские картинки уже стоят — ставить нечего")
+        if not args.dry:
+            install_texture_routing()
         save_json(STATE, state)
         return 0
     if args.dry:
@@ -308,6 +310,8 @@ def main() -> int:
             state["pictures"][name] = png_sha[name]
 
     save_json(STATE, state)
+    if not problems:
+        install_texture_routing()
     for p in problems:
         print(f"  БЕДА: {p}", file=sys.stderr)
     return 1 if problems else 0

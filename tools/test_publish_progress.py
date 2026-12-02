@@ -2,10 +2,24 @@
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 from xml.etree import ElementTree
 
-from publish_release import graphics_progress, write_graphics_bar, write_showcase
+from publish_release import build_exe, graphics_progress, write_graphics_bar, write_showcase
+
+
+class LauncherBuildTest(unittest.TestCase):
+    def test_windows_exe_uses_windowed_bootloader(self):
+        with tempfile.TemporaryDirectory() as folder:
+            out = Path(folder)
+            (out / "README.md").write_text("{{exe_mb}}", encoding="utf-8")
+            (out / "AAI2-RU.exe").write_bytes(b"test")
+            with patch("publish_release.subprocess.run", return_value=SimpleNamespace(returncode=0)) as run:
+                self.assertEqual(build_exe(out / "patcher", out), 0)
+            command = run.call_args.args[0]
+            self.assertIn("--windowed", command)
+            self.assertNotIn("--console", command)
 
 
 class GraphicsProgressTest(unittest.TestCase):

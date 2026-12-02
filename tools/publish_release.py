@@ -391,13 +391,13 @@ def version_of(package: str) -> str:
 
 
 def build_exe(patcher_out: Path, out: Path) -> int:
-    """PyInstaller: один файл, данные внутри, консольное окно."""
+    """PyInstaller: один оконный EXE со встроенными данными."""
     # PyInstaller resolves data paths against its spec directory.
     patcher_out, out = patcher_out.resolve(), out.resolve()
     work = out / ".build"
     cmd = [
         sys.executable, "-m", "PyInstaller",
-        "--onefile", "--console", "--clean", "--noconfirm",
+        "--onefile", "--windowed", "--clean", "--noconfirm",
         "--name", EXE_NAME,
         "--icon", str(patcher_out / "assets" / "installer.ico"),
         "--distpath", str(out),

@@ -297,8 +297,6 @@ class Installer:
         # Reserve the action row before allocating the flexible content area.
         self.footer = tk.Frame(self.root, bg=BG)
         self.footer.pack(side="bottom", fill="x", padx=28, pady=(10, 12))
-        self.version_panel = tk.Frame(self.root, bg=BG)
-        self.version_panel.pack(side="bottom", fill="x", padx=28)
         body = tk.Frame(self.root, bg=BG)
         body.pack(fill="both", expand=True, padx=28, pady=(14, 6))
         top = tk.Frame(body, bg=BG)
@@ -326,7 +324,14 @@ class Installer:
                                      bg=BG, fg=CYAN, activebackground=PANEL, activeforeground=TEXT,
                                      relief="flat", bd=0, padx=7, pady=1, font=("Segoe UI", 9),
                                      cursor="hand2")
-        self._build_progress(body)
+        stage_panel = tk.Frame(body, bg=BG)
+        stage_panel.pack(fill="both")
+        self.version_label = tk.Label(stage_panel, text=self.args.release_tag or "", bg=BG,
+                                      fg=MUTED, font=("Segoe UI", 9), anchor="w", justify="left", width=1)
+        self.version_label.bind("<Configure>", lambda e: self.version_label.config(wraplength=max(1, e.width - 4)))
+        if self.args.release_tag:
+            self.version_label.pack(side="bottom", fill="x", pady=(4, 0))
+        self._build_progress(stage_panel)
         self.action = tk.Frame(self.footer, bg=GOLD, width=280, height=58)
         self.action.pack(side="right")
         self.action.pack_propagate(False)
@@ -358,13 +363,8 @@ class Installer:
         self.folder_button = tk.Button(self.footer, text="Папка игры…", command=self.choose_game, state="disabled",
                                        bg=BG, fg=MUTED, relief="flat", pady=9)
         self.folder_button.pack(side="left")
-        self.version_label = tk.Label(self.version_panel, text=self.args.release_tag or "",
-                                      bg=BG, fg=MUTED, font=("Segoe UI", 9))
-        if self.args.release_tag:
-            self.version_label.pack(fill="x", anchor="w")
-        self.version_label.config(anchor="w", justify="left", width=1)
-        self.version_label.bind("<Configure>", lambda e: self.version_label.config(wraplength=max(1, e.width - 4)))
-        self.version_actions = tk.Frame(self.version_panel, bg=BG)
+        self.version_actions = tk.Frame(self.root, bg=BG)
+        self.version_actions.columnconfigure(0, weight=1)
         self.update_button = tk.Button(self.version_actions, command=self.update, bg=PANEL, fg=TEXT,
                                        relief="flat", padx=10, pady=3)
         self.rollback_button = tk.Button(self.version_actions, text="Вернуть предыдущую версию перевода",
@@ -386,7 +386,8 @@ class Installer:
         grid = tk.Frame(self.viewport, bg=BG)
         window = self.viewport.create_window(0, 0, window=grid, anchor="nw")
         self.viewport.bind("<Configure>", lambda e: self.viewport.itemconfigure(window, width=e.width))
-        grid.bind("<Configure>", lambda e: self.viewport.config(scrollregion=self.viewport.bbox(window)))
+        grid.bind("<Configure>", lambda e: self.viewport.config(
+            scrollregion=self.viewport.bbox(window), height=e.height))
         self.root.bind("<MouseWheel>", self.progress_wheel)
         self.viewport.bind("<Button-1>", lambda e: self.viewport.focus_set())
         for key, amount, unit in (("Up", -1, "units"), ("Down", 1, "units"),
@@ -553,18 +554,18 @@ class Installer:
         if not self.started:
             self.start_button.config(state=enabled if self.ready else "disabled")
         if self.busy:
-            self.version_panel.pack_forget()
+            self.version_label.pack_forget()
+            self.version_actions.pack_forget()
             return
 
-        self.version_panel.pack(side="bottom", fill="x", padx=28, after=self.footer)
         manifest = load_manifest(self.game / BACKUP_DIR) if self.game and not self.args.preview else {}
         if self.release:
             if not self.updating:
                 self.update_button.config(text="Обновить установщик")
             self.update_button.config(state=enabled)
-            self.update_button.pack(side="right")
+            self.update_button.grid(row=0, column=2, padx=(8, 0))
         else:
-            self.update_button.pack_forget()
+            self.update_button.grid_remove()
         installed = manifest.get("release_tag")
         tag = self.args.release_tag
         version_text = " · ".join(part for part in (
@@ -573,17 +574,18 @@ class Installer:
         ) if part)
         self.version_label.config(text=version_text)
         if version_text:
-            before = self.version_actions if self.version_actions.winfo_manager() else None
-            self.version_label.pack(fill="x", anchor="w", before=before)
+            pane = self.viewport.master
+            self.version_label.pack(side="bottom", fill="x", pady=(4, 0),
+                                    before=pane if pane.winfo_manager() else None)
         else:
             self.version_label.pack_forget()
         if manifest.get("rollback"):
             self.rollback_button.config(state=enabled)
-            self.rollback_button.pack(side="right", padx=(0, 8))
+            self.rollback_button.grid(row=0, column=1)
         else:
-            self.rollback_button.pack_forget()
+            self.rollback_button.grid_remove()
         if self.release or manifest.get("rollback"):
-            self.version_actions.pack(fill="x")
+            self.version_actions.pack(side="bottom", fill="x", padx=28, after=self.footer)
         else:
             self.version_actions.pack_forget()
         return manifest.get("rollback_tag") or "до последнего обновления"

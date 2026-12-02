@@ -98,6 +98,26 @@ class ProgressTests(unittest.TestCase):
 
 
 class EntryPointTests(unittest.TestCase):
+    def test_frozen_default_launch_does_not_open_console(self):
+        import launcher_update
+
+        console = ModuleType("win_console")
+        console.open_console = Mock()
+        ui = ModuleType("loading_ui")
+        ui.launch = Mock(return_value=0)
+        with (patch.dict(sys.modules, {"loading_ui": ui, "win_console": console}),
+              patch.object(sys, "platform", "win32"),
+              patch.object(sys, "frozen", True, create=True),
+              patch.object(launcher_update, "cache_dir", return_value=None),
+              patch.object(aai2ru, "setup_console"),
+              patch.object(aai2ru, "check", return_value=0)):
+            self.assertEqual(aai2ru.main([]), 0)
+            console.open_console.assert_not_called()
+            ui.launch.assert_called_once()
+
+            self.assertEqual(aai2ru.main(["--check", "--no-pause"]), 0)
+            console.open_console.assert_called_once_with()
+
     def test_preview_routes_to_gui_without_installing(self):
         ui = ModuleType("loading_ui")
         ui.launch = Mock(return_value=0)

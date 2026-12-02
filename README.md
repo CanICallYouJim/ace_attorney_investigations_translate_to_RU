@@ -14,7 +14,7 @@
 
 [![Скачать для Windows — AAI2-RU.exe](https://img.shields.io/badge/%D0%A1%D0%BA%D0%B0%D1%87%D0%B0%D1%82%D1%8C_%D0%B4%D0%BB%D1%8F_Windows-AAI2--RU.exe-2ea44f?style=for-the-badge)](https://github.com/CanICallYouJim/ace_attorney_investigations_translate_to_RU/releases/latest/download/AAI2-RU.exe)
 
-<sub>[AAI2-RU.exe](https://github.com/CanICallYouJim/ace_attorney_investigations_translate_to_RU/releases/latest/download/AAI2-RU.exe) · 92 МБ · сборка от 2026-11-29 · [что нового в выпуске](https://github.com/CanICallYouJim/ace_attorney_investigations_translate_to_RU/releases/latest)</sub>
+<sub>[AAI2-RU.exe](https://github.com/CanICallYouJim/ace_attorney_investigations_translate_to_RU/releases/latest/download/AAI2-RU.exe) · 91 МБ · сборка от 2026-12-02 · [что нового в выпуске](https://github.com/CanICallYouJim/ace_attorney_investigations_translate_to_RU/releases/latest)</sub>
 
 **После установки обязательно выберите Deutsch в настройках языка игры.**
 
@@ -133,7 +133,8 @@ https://github.com/user-attachments/assets/64a24fa3-9b13-4d8b-84c1-7dff449aa396
 <details>
 <summary><b>Как удалить перевод?</b></summary>
 
-Из командной строки: `AAI2-RU.exe --uninstall` — вернёт оригиналы из `_backup_ru`.
+Из командной строки Windows (`cmd`): `start "" /wait AAI2-RU.exe --uninstall`.
+Установщик вернёт оригиналы из `_backup_ru`, терминал дождётся завершения.
 
 Если что-то пошло совсем не так, всё вернёт Steam: свойства игры → Установленные
 файлы → Проверить целостность файлов игры.

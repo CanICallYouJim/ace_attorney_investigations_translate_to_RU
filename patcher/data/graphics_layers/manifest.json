@@ -5154,7 +5154,7 @@
       ],
       "flipped": false,
       "source_sha": "f74b734128a1fca73b0858525d4dbb7bcc966ee5f6a2f84aa3ccb9d68949c0ea",
-      "png_sha": "fc2c39a297806e07dcdf0f3f95ac816acf9cbac4b063f60a226430ea8e5ae063",
+      "png_sha": "068ad570c121aa5a278e193aa7fd7b0a3bf22b65465953281abe9efab0c5b2b3",
       "box": [
         855,
         658,
@@ -5163,8 +5163,8 @@
       ],
       "layer": "gk2_upcutlocal/cut03_018.png",
       "mask": "gk2_upcutlocal/cut03_018_mask.png",
-      "changed": 28370,
-      "outside": 28370,
+      "changed": 28434,
+      "outside": 28434,
       "tails": null,
       "erased": null
     },
@@ -9609,5 +9609,5 @@
       "source_sha": "aee8fbbe33a8313f66d2a08b358e9a5aa636ba6a325505793b4bd4be5b4018ad"
     }
   ],
-  "built": "2026-11-27 20:44"
+  "built": "2026-12-02 19:07"
 }

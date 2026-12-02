@@ -221,3 +221,6 @@ Ace Attorney и все имена — товарные знаки Capcom.
 
 Код установщика — MIT, файл [`LICENSE`](LICENSE). На текст перевода лицензия
 не распространяется: это производная работа от оригинального сценария.
+
+Бесплатная подпись кода для `AAI2-RU.exe` предоставляется [SignPath.io](https://signpath.io/),
+сертификат — [SignPath Foundation](https://signpath.org/) (см. [`CODE_SIGNING_POLICY.md`](CODE_SIGNING_POLICY.md)).

@@ -1,5 +1,21 @@
 # Публикация: витрина и патчер
 
+## Выпуск v2026-12-03
+
+[Выпуск](https://github.com/CanICallYouJim/ace_attorney_investigations_translate_to_RU/releases/tag/v2026-12-03)
+подготовлен и опубликован 3 декабря 2026 по Москве как последний. Тег и `main`
+указывают на `48a865e`, исходники отправлены в `dev` (`005e2d0`).
+В выпуск вошло переименование судьи **Верити Молотова → Вера Молотова**:
+58 реплик (дела 2–5, включая 4 косвенных падежа), 7 записей строковых таблиц
+(`work/strings.json`) и журнал ключ-карт `cut03_026` (слой обновлён, 1 из 246).
+
+Проверки: `check_all.py --build` — 14/14, `AAI2-RU.exe --check --no-pause` — код 0.
+`dist/release/AAI2-RU.exe` — 66 019 724 байта (63.0 МБ), SHA-256
+`d309b8764646d49378b07a67ca66c0460f616f138fb9f4ad62deb2ea0888b350`.
+Обновлена постоянная копия `dist/launcher-current/AAI2-RU.exe`.
+Файл загружен на [VirusTotal](https://www.virustotal.com/gui/file/d309b8764646d49378b07a67ca66c0460f616f138fb9f4ad62deb2ea0888b350),
+блок «Проверка файла» добавлен в описание релиза.
+
 ## Выпуск v2026-12-02
 
 [Выпуск](https://github.com/CanICallYouJim/ace_attorney_investigations_translate_to_RU/releases/tag/v2026-12-02)
@@ -399,6 +415,20 @@ gh release view --repo CanICallYouJim/ace_attorney_investigations_translate_to_R
 `make release RELEASE_ARGS=--tag=v2026-11-27.1`. Опубликуйте `AAI2-RU.exe`
 с тем же тегом как обычный GitHub Release. Установщик предлагает только более
 новый выпущенный тег с размером и SHA-256 вложения в API GitHub.
+
+### Обязательная проверка на VirusTotal
+
+После создания GitHub Release прогнать загрузку `AAI2-RU.exe` на VirusTotal
+и дописать блок «Проверка файла» (SHA-256 + ссылка на отчёт) в описание релиза:
+
+```bash
+.venv\Scripts\python.exe tools/virustotal.py --update-release <tag>
+```
+
+Альтернативно можно передать `--vt` уже на этапе сборки (`publish_release.py --exe --vt`),
+а после публикации релиза вызвать `--update-release <tag>` (идемпотентно, повторно файл
+не загружает, если хеш уже есть в кеше VT). Требуется ключ `VT_API_KEY` в окружении
+или `HKCU\Environment`.
 
 Счётчики в README подставляет `publish_release.py` из данных перевода,
 а размер `.exe` — после его сборки. Витрина поэтому не может соврать о том,

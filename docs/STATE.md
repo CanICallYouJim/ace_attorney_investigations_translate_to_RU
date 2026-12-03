@@ -25,6 +25,52 @@
 > Правило простое: **если в ответе что-то решено или переведено — это уже должно
 > лежать в файле.** Пустой прогон списка стоит секунды, потерянная сессия — часы.
 
+## 3 декабря — переименование «Верити Молотова» → «Вера Молотова»
+
+По решению пользователя имя судьи изменено с **Верити Молотова** на **Вера Молотова**
+(фамилия без изменений):
+- **Реплики (58 правок):** `work/case2.json` (13), `work/case3.json` (10),
+  `work/case4.json` (25), `work/case5.json` (10); в 4 косвенных падежах просклонено
+  («Веру», «Веры», «Верой»).
+- **Строковые таблицы (7 правок):** `work/strings.json` (профиль и названия глав).
+- **Графика:** `work/graphics_ru/case4/labels.json` и `cut03_026.png` («Молотова, Вера»,
+  пересобрано `prints.py` со сжатием 0,756 против прежнего 0,66), слой графики обновлён
+  (`layer_localized.py`: пересобран 1 из 246, RGB 0 / альфа 0).
+- **Инструменты и документы:** `tools/check_gender.py` (`ALIASES`), `tools/who.py`,
+  `docs/glossary.md`, `docs/decisions.md`, `docs/names.md`, `docs/voices.md`.
+- **Проверка и сборка:** `tools/check_all.py --build` — 14 из 14 зелёные.
+  Покрытие реплик 33 422 из 33 422. Собран оконный `dist/release/AAI2-RU.exe`
+  с тегом `v2026-12-03` (66 019 724 байта, SHA-256
+  `d309b8764646d49378b07a67ca66c0460f616f138fb9f4ad62deb2ea0888b350`), обновлена
+  постоянная копия `dist/launcher-current/AAI2-RU.exe`, проверен `--check`.
+
+## 3 декабря — автоматизация проверки VirusTotal
+
+Добавлен инструмент [`tools/virustotal.py`](../tools/virustotal.py) (и юнит-тесты
+[`tools/test_virustotal.py`](../tools/test_virustotal.py)): считает SHA-256,
+проверяет кеш VirusTotal API v3, при необходимости потоково загружает `AAI2-RU.exe`
+(включая файлы больше 32 МБ через `/files/upload_url`) и идемпотентно добавляет
+блок с SHA-256 и ссылкой в описание GitHub Release (`--update-release TAG`).
+Ключ читается из `VT_API_KEY` (окружение или `HKCU\Environment` на Windows).
+
+Интеграция:
+- [`tools/publish_release.py`](../tools/publish_release.py) — флаг `--vt` проверяет
+  и загружает собранный `.exe` сразу после `--exe`.
+- [`tools/publish_branch.py`](../tools/publish_branch.py) — подсказка публикации
+  дополнена командой `python tools/virustotal.py --update-release <tag>`.
+- [`release/README.md`](../release/README.md) и [`tools/publish_release.py`](../tools/publish_release.py) —
+  добавлена автоподстановка `{{exe_sha256}}` (ссылка VirusTotal под кнопкой
+  скачивания и пояснение про ложные срабатывания в разделе «Это безопасно?»).
+- [`release/.github/workflows/release-exe.yml`](../release/.github/workflows/release-exe.yml) —
+  опциональный шаг загрузки на VirusTotal и обновления описания релиза (работает,
+  если в репозитории задан секрет `VT_API_KEY`).
+
+Живой прогон на `dist/release/AAI2-RU.exe` (`v2026-12-02.1`, SHA-256
+`0222d36b34e10584634c2019a6554381a7042a45801bcb59781525fd1a9ffe95`) прошёл:
+2/54 (`Bkav`, `APEX`/`SecureAge`), блок «Проверка файла» добавлен в релиз
+[v2026-12-02.1](https://github.com/CanICallYouJim/ace_attorney_investigations_translate_to_RU/releases/tag/v2026-12-02.1).
+Тесты (`test_virustotal.py` — 6, `test_publish_progress.py` — 13) прошли.
+
 ## 2 декабря — разбор замечаний по делу 5, тетрадь `cut03_018` и правки текстов
 
 По замечаниям пользователя применены 34 текстовые правки четырьмя патчами:

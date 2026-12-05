@@ -260,6 +260,7 @@ def main() -> int:
     # Таблица опкодов — не документация, а данные разбора: без неё tps.py
     # не прочитает ни одной реплики. Ложится рядом с модулями, там её и ищет.
     copy_if_changed(DOCS / "opcodes.json", patcher_out / "opcodes.json")
+    copy_if_changed(PATCHER / "assets" / "ig-logo.png", patcher_out / "assets" / "ig-logo.png")
 
     fast_ready = (args.fast and not args.clean
                   and (data_out / "version.json").exists()

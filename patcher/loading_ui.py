@@ -233,7 +233,8 @@ class Installer:
         self.events = queue.Queue()
         self.root = tk.Tk()
         self.root.title("AAI2 · Русская локализация")
-        icon = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent)) / "assets" / "installer.ico"
+        self.assets = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent)) / "assets"
+        icon = self.assets / "installer.ico"
         if icon.exists():
             self.root.iconbitmap(default=str(icon))
             self.root.iconbitmap(str(icon))
@@ -281,6 +282,8 @@ class Installer:
             self.root.after(0, self.check_updates)
 
     def _build(self):
+        from PIL import Image
+
         style = ttk.Style(self.root)
         style.theme_use("clam")
         style.configure("Load.Horizontal.TProgressbar", troughcolor="#293949",
@@ -294,6 +297,14 @@ class Installer:
         self.hero_headline = self.hero.create_text(
             28, 50, text="Расследование\nначинается по-русски", anchor="nw",
             fill=TEXT, font=("Segoe UI", 24, "bold"), tags="hero_text")
+        self.logo_photo = self.logo_image = self.logo_geometry = None
+        try:
+            with Image.open(self.assets / "ig-logo.png") as logo:
+                self.logo_image = logo.convert("RGBA")
+        except OSError:
+            # Older unpacked copies may not have the logo asset.
+            pass
+        self.logo = self.hero.create_image(0, 0, anchor="ne")
         # Reserve the action row before allocating the flexible content area.
         self.footer = tk.Frame(self.root, bg=BG)
         self.footer.pack(side="bottom", fill="x", padx=28, pady=(10, 12))
@@ -507,6 +518,41 @@ class Installer:
             self.hero.config(height=max(156, bottom + 26) if short else max(212, bottom + 42))
             self.hero.coords("scene", event.width - 28, self.hero_caption_y())
             self.hero.itemconfigure("scene", state="hidden" if short else "normal")
+            self.draw_logo(event.width)
+
+    def draw_logo(self, window_width):
+        from PIL import Image, ImageTk
+
+        if self.logo_image is None:
+            return
+        self.hero.coords(self.logo, window_width, 0)
+        logo_width = min(72, max(32, round(48 * math.sqrt(window_width / 660))))
+        fraction = min(1, max(0, (window_width - 780) / 280))
+        corner_width = round(180 + 28 * fraction)
+        corner_height = round(116 + 16 * fraction)
+        solid_width = round(90 + 10 * fraction)
+        solid_height = round(67 + 11 * fraction)
+        geometry = (logo_width, corner_width, corner_height, solid_width, solid_height)
+        if self.logo_geometry == geometry:
+            return
+
+        def smoothstep(value):
+            value = min(1, value)
+            return value * value * (3 - 2 * value)
+
+        horizontal = [smoothstep(x / (corner_width - solid_width)) for x in range(corner_width)]
+        vertical = [smoothstep(y / (corner_height - solid_height)) for y in reversed(range(corner_height))]
+        alpha = Image.new("L", (corner_width, corner_height))
+        alpha.putdata([round(216 * x * y) for y in vertical for x in horizontal])
+        corner = Image.new("RGBA", alpha.size, BG)
+        corner.putalpha(alpha)
+
+        logo_height = round(logo_width * self.logo_image.height / self.logo_image.width)
+        logo = self.logo_image.resize((logo_width, logo_height), Image.Resampling.LANCZOS)
+        corner.alpha_composite(logo, (corner_width - 28 - logo_width, 20))
+        self.logo_photo = ImageTk.PhotoImage(corner, master=self.hero)
+        self.hero.itemconfigure(self.logo, image=self.logo_photo)
+        self.logo_geometry = geometry
 
     def hero_caption_y(self):
         return int(self.hero.cget("height")) - 20

@@ -1,5 +1,24 @@
 # Публикация: витрина и патчер
 
+## Выпуск v2026-12-05
+
+[Выпуск](https://github.com/CanICallYouJim/ace_attorney_investigations_translate_to_RU/releases/tag/v2026-12-05)
+опубликован 5 декабря 2026 по Москве как последний. Тег и `main` указывают на
+`7981c8d`, исходники лаунчера отправлены в `dev` (`43c0411`).
+В шапке лаунчера появился знак IG с мягким затемнением игрового фона.
+
+Проверки прошли 14 из 14, тесты лаунчера и сборщика — 42 из 42. Проверенный
+`AAI2-RU.exe` из GitHub Actions прошёл `--check --no-pause` с кодом 0.
+Размер 57 297 543 байта и SHA-256
+`26cb364bbb66fe293bddf4a37ab250e3823d253b6f2e9a82888f8de9fb73f12e`
+совпали с GitHub и `SHA256SUMS.txt`. Постоянная копия
+`dist/launcher-current/AAI2-RU.exe` обновлена тем же файлом.
+
+Шаг SignPath был пропущен. [Отчёт VirusTotal](https://www.virustotal.com/gui/file/26cb364bbb66fe293bddf4a37ab250e3823d253b6f2e9a82888f8de9fb73f12e)
+по опубликованному файлу показал 2 срабатывания из 67. Для следующих
+выпусков в GitHub Actions добавлен секрет `VT_API_KEY`. Для сверки выпуска
+используется SHA-256 файла из GitHub Actions, который скачивают игроки.
+
 ## Выпуск v2026-12-03
 
 [Выпуск](https://github.com/CanICallYouJim/ace_attorney_investigations_translate_to_RU/releases/tag/v2026-12-03)

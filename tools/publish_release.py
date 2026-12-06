@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import hashlib
 import html
 import json
 import re
@@ -205,6 +206,21 @@ def graphics_progress(families: dict, manifest: dict, policy: dict) -> dict:
     return stats
 
 
+def content_fingerprint(data_out: Path) -> str:
+    """Short SHA-256 of shipped translation payloads (scripts, strings, graphics manifest)."""
+    h = hashlib.sha256()
+    parts = [
+        "common.json", "case1.json", "case2.json", "case3.json",
+        "case4.json", "case5.json", "strings.json", "graphics_layers/manifest.json",
+    ]
+    for rel in parts:
+        path = data_out / rel
+        if path.is_file():
+            h.update(rel.encode("utf-8") + b"\0")
+            h.update(path.read_bytes())
+    return h.hexdigest()[:16]
+
+
 def write_graphics_bar(out: Path, stats: dict) -> None:
     done, total = stats["gk2_pictures_done"], stats["gk2_pictures_total"]
     label = f"Картинки GK2: {done} из {total} ({stats['gk2_pictures_percent']}%)"
@@ -231,6 +247,8 @@ def main() -> int:
     ap.add_argument("--clean", action="store_true",
                     help="очистить дерево и кеш PyInstaller перед сборкой")
     ap.add_argument("--tag", help="тег выпуска, например v2026-11-27.1")
+    ap.add_argument("--vt", action="store_true",
+                    help="после сборки .exe отправить его на VirusTotal (нужен VT_API_KEY)")
     args = ap.parse_args()
 
     sys.path.insert(0, str(PATCHER))
@@ -260,15 +278,23 @@ def main() -> int:
     # Таблица опкодов — не документация, а данные разбора: без неё tps.py
     # не прочитает ни одной реплики. Ложится рядом с модулями, там её и ищет.
     copy_if_changed(DOCS / "opcodes.json", patcher_out / "opcodes.json")
-    copy_if_changed(PATCHER / "assets" / "ig-logo.png", patcher_out / "assets" / "ig-logo.png")
+    for name in ("ig-logo.png", "ig-animation.png"):
+        copy_if_changed(PATCHER / "assets" / name, patcher_out / "assets" / name)
 
     fast_ready = (args.fast and not args.clean
                   and (data_out / "version.json").exists()
                   and (patcher_out / "assets" / "installer.ico").exists())
     if fast_ready:
         stats = load_json(data_out / "version.json")
+        changed = False
         if args.tag and stats.get("tag") != tag:
             stats["tag"] = tag
+            changed = True
+        fp = content_fingerprint(data_out)
+        if stats.get("content_sha") != fp:
+            stats["content_sha"] = fp
+            changed = True
+        if changed:
             sync_json(data_out / "version.json", stats)
         write_showcase(out, stats)
         print("данные и графика: без изменений (--fast)")
@@ -295,6 +321,7 @@ def main() -> int:
         stats |= {
             "built": built,
             "tag": tag,
+            "content_sha": content_fingerprint(data_out),
             "unitypy": version_of("UnityPy"),
             "fonttools": version_of("fonttools"),
         }
@@ -318,9 +345,32 @@ def main() -> int:
             # An old executable may have filled exe_mb before this rebuild.
             # Render again using the size of the executable actually published.
             write_showcase(out, stats)
+            if args.vt:
+                from virustotal import get_api_key, scan_file
+
+                api_key = get_api_key()
+                if not api_key:
+                    print("\n! --vt пропущен: не задан VT_API_KEY", file=sys.stderr)
+                    return 1
+                exe = out / f"{EXE_NAME}.exe"
+                print("\nVirusTotal: проверяю / загружаю .exe ...")
+                vt = scan_file(exe, api_key, wait=True, timeout=240)
+                print(f"SHA-256:    {vt['sha256']}")
+                print(f"VirusTotal: {vt['url']}")
+                if vt.get("summary"):
+                    s = vt["summary"]
+                    print(f"Результат:  {s['flagged']}/{s['checked']}")
         return code
     print("\n(.exe не собирался; для сборки запусти с --exe)")
     return 0
+
+
+def _exe_sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as fh:
+        while chunk := fh.read(1024 * 1024):
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 def write_showcase(out: Path, stats: dict) -> None:
@@ -399,6 +449,7 @@ def write_showcase(out: Path, stats: dict) -> None:
     exe = out / f"{EXE_NAME}.exe"
     if exe.exists():
         text = text.replace("{{exe_mb}}", f"{exe.stat().st_size / 2**20:.0f}")
+        text = text.replace("{{exe_sha256}}", _exe_sha256(exe))
 
     (out / "README.md").write_text(text, encoding="utf-8", newline="\n")
     shutil.copy2(SHOWCASE / "LICENSE", out / "LICENSE")
@@ -408,8 +459,8 @@ def write_showcase(out: Path, stats: dict) -> None:
     github_src = SHOWCASE / ".github"
     if github_src.is_dir():
         shutil.copytree(github_src, out / ".github", dirs_exist_ok=True)
-    # {{exe_mb}} закрывается позже, после сборки .exe — он тут не остаток.
-    left = [m for m in re.findall(r"\{\{[^}]+\}\}", text) if m != "{{exe_mb}}"]
+    # {{exe_mb}} и {{exe_sha256}} закрываются позже, после сборки .exe — они тут не остаток.
+    left = [m for m in re.findall(r"\{\{[^}]+\}\}", text) if m not in ("{{exe_mb}}", "{{exe_sha256}}")]
     if left:
         print(f"   ! в README остались незакрытые подстановки: {left}", file=sys.stderr)
 
@@ -551,8 +602,10 @@ def build_exe(patcher_out: Path, out: Path, *, clean: bool = False) -> int:
     # на остатки в write_showcase про неё знает и ругаться перестанет.
     readme = out / "README.md"
     if readme.exists():
-        readme.write_text(readme.read_text(encoding="utf-8").replace(
-            "{{exe_mb}}", f"{exe.stat().st_size / 2**20:.0f}"), encoding="utf-8", newline="\n")
+        rendered = readme.read_text(encoding="utf-8")
+        rendered = rendered.replace("{{exe_mb}}", f"{exe.stat().st_size / 2**20:.0f}")
+        rendered = rendered.replace("{{exe_sha256}}", _exe_sha256(exe))
+        readme.write_text(rendered, encoding="utf-8", newline="\n")
     return 0
 
 

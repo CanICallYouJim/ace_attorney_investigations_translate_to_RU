@@ -25,7 +25,7 @@ def link_or_copy(source: Path, target: Path):
 
 class History:
     def __init__(self, game: Path, backup: Path, replace):
-        self.game, self.backup, self.replace = game, backup, replace
+        self.game, self.backup, self.replace = game.resolve(), backup, replace
         self.folder = backup / "versions"
         self.pending = self.folder / "pending.json"
         self.record = None
@@ -44,7 +44,7 @@ class History:
         write_json(self.pending, self.record)
 
     def before_replace(self, target: Path, before: str, after: str):
-        relative = target.relative_to(self.game).as_posix()
+        relative = target.resolve().relative_to(self.game).as_posix()
         files = self.record["files"]
         if relative not in files:
             snapshot = self.snapshot(self.record["id"])
@@ -105,7 +105,7 @@ class History:
         for target, saved, current, prior in targets:
             self.before_replace(target, current, prior)
             self.restore_file(target, saved)
-            report(f"  < вернул {target.relative_to(self.game)}")
+            report(f"  < вернул {target.resolve().relative_to(self.game)}")
         previous.pop("rollback", None)
         previous.pop("rollback_tag", None)
         return self.commit(previous)

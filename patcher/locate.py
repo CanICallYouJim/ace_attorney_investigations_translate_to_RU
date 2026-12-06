@@ -139,12 +139,15 @@ def _is_reparse_dir(path: Path) -> bool:
             or bool(getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT))
 
 
-def search_drive(root: Path, progress: Callable[[str], None] | None = None) -> Path | None:
+def search_drive(root: Path, progress: Callable[[str], None] | None = None,
+                 cancel=None) -> Path | None:
     """Обход без ограничения глубины; недоступные каталоги os.walk пропускает."""
     last_report = time.monotonic()
     checked = 0
     preferred = {"games", "game", "игры", "gog games", "steamapps", "common"}
     for folder, dirs, files in os.walk(root, followlinks=False):
+        if cancel is not None and cancel.is_set():
+            return None
         here = Path(folder)
         dirs[:] = sorted(
             (name for name in dirs
@@ -170,18 +173,23 @@ def candidates() -> list[Path]:
 
 
 def find_game(explicit: str | os.PathLike | None = None,
-              progress: Callable[[str], None] | None = None) -> Path | None:
+              progress: Callable[[str], None] | None = None,
+              cancel=None) -> Path | None:
     """Папка игры или None. Явно указанная проверяется на маркер и не угадывается."""
     if explicit:
         path = Path(explicit).expanduser()
         return path.resolve() if is_game_dir(path) else None
     for path in nearby_candidates() + candidates():
+        if cancel is not None and cancel.is_set():
+            return None
         if is_game_dir(path):
             return path.resolve()
     for root in local_drives():
+        if cancel is not None and cancel.is_set():
+            return None
         if progress:
             progress(f"  Ищу {MARKER} на {root} ...")
-        found = search_drive(root, progress)
+        found = search_drive(root, progress, cancel=cancel)
         if found:
             return found
     return None

@@ -266,6 +266,160 @@ class LauncherEventTests(unittest.TestCase):
         audio.stop.assert_not_called()
         audio.play_complete.assert_called_once_with()
 
+    def test_failed_install_offers_retry_instead_of_close(self):
+        from loading_ui import Installer
+
+        overall = Mock()
+        overall.__setitem__ = Mock()
+        launcher = SimpleNamespace(
+            busy=True, code=0, spinner=Mock(), spinner_job=None, root=Mock(),
+            jump_button=Mock(), action=Mock(), start_button=Mock(), rollback=False,
+            args=SimpleNamespace(preview=False), append_log=Mock(), audio=None,
+            overall=overall, rows={}, active=None, title=Mock(), subtitle=Mock(),
+            close=Mock(), start=Mock(), refresh_versions=Mock(),
+        )
+        Installer.handle(launcher, {"kind": "finished", "code": 1})
+        self.assertEqual(launcher.start_button.config.call_args.kwargs["text"], "Повторить установку")
+        launcher.start_button.config.call_args.kwargs["command"]()
+        launcher.start.assert_called_once_with(rollback=False)
+
+    def test_weighted_progress_reflects_graphics_weight(self):
+        from loading_ui import Installer
+
+        launcher = SimpleNamespace(
+            rows={"scripts": None, "strings": None, "gk1": None, "fonts": None, "graphics": None},
+            completed={"scripts", "strings", "gk1", "fonts"},
+        )
+        self.assertAlmostEqual(Installer._overall_percent(launcher), 20.0)
+        self.assertAlmostEqual(Installer._overall_percent(launcher, "graphics", 0.5), 60.0)
+
+        no_gfx = SimpleNamespace(
+            rows={"scripts": None, "strings": None, "gk1": None, "fonts": None},
+            completed={"scripts", "strings", "gk1"},
+        )
+        self.assertAlmostEqual(Installer._overall_percent(no_gfx), 50.0)
+
+    def test_close_allowed_while_preparing_and_cancels_search(self):
+        import threading
+        from loading_ui import Installer
+
+        cancel = threading.Event()
+        root = Mock()
+        root.tk.splitlist.return_value = ()
+        launcher = SimpleNamespace(
+            busy=False, updating=False, preparing=True, _prepare_cancel=cancel,
+            audio=None, temp=Mock(), root=root,
+        )
+        Installer.close(launcher)
+        self.assertTrue(cancel.is_set())
+        root.destroy.assert_called_once_with()
+
+    def test_locate_cancel_stops_drive_search(self):
+        import threading
+
+        cancel = threading.Event()
+        cancel.set()
+        with tempfile.TemporaryDirectory() as folder:
+            self.assertIsNone(locate.search_drive(Path(folder), cancel=cancel))
+
+    def test_version_presentation_distinguishes_installer_only_update(self):
+        from loading_ui import version_presentation
+
+        # 1. Fresh install
+        title, _, cta, ver = version_presentation("v2026-12-05", "aaaabbbbccccdddd", {})
+        self.assertEqual((title, cta, ver), ("Перевод готов к установке", "Установить перевод", "Установщик v2026-12-05"))
+
+        # 2. Installer-only update (different release_tag, same content_sha)
+        title, summary, cta, ver = version_presentation(
+            "v2026-12-05", "aaaabbbbccccdddd",
+            {"release_tag": "v2026-12-03", "content_sha": "aaaabbbbccccdddd"},
+        )
+        self.assertEqual(title, "Установлен актуальный перевод")
+        self.assertIn("Обновился только установщик", summary)
+        self.assertEqual(cta, "Переустановить перевод")
+        self.assertEqual(ver, "Установщик v2026-12-05 · перевод актуален (от v2026-12-03)")
+
+        # 3. Same tag and content
+        title, _, cta, ver = version_presentation(
+            "v2026-12-05", "aaaabbbbccccdddd",
+            {"release_tag": "v2026-12-05", "content_sha": "aaaabbbbccccdddd"},
+        )
+        self.assertEqual((title, cta, ver), ("Установлен актуальный перевод", "Переустановить перевод", "Версия v2026-12-05 · перевод актуален"))
+
+        # 4. Translation content actually updated
+        title, _, cta, ver = version_presentation(
+            "v2026-12-05", "1111222233334444",
+            {"release_tag": "v2026-12-02", "content_sha": "aaaabbbbccccdddd"},
+        )
+        self.assertEqual((title, cta, ver), ("Доступно обновление перевода", "Обновить перевод", "Перевод в игре v2026-12-02 → новый v2026-12-05"))
+
+    def test_prepare_error_after_valid_data_still_enables_install(self):
+        from loading_ui import Installer
+
+        launcher = SimpleNamespace(
+            preparing=True, ready=False, game=None, data_ok=False,
+            append_log=Mock(), start_button=Mock(), title=Mock(), subtitle=Mock(),
+            summary=Mock(), args=SimpleNamespace(preview=False), refresh_versions=Mock(),
+        )
+        Installer.handle(launcher, {
+            "kind": "prepare_error", "text": "audio failed",
+            "game": Path("C:/Games/AAI"), "data_ok": True,
+        })
+        self.assertTrue(launcher.ready)
+        self.assertEqual(launcher.game, Path("C:/Games/AAI"))
+        launcher.start_button.config.assert_called_once_with(state="normal")
+
+
+class LauncherBrandTests(unittest.TestCase):
+    def test_one_pass_resets_and_can_start_again(self):
+        from ig_brand import BrandLogo
+
+        assets = Path(__file__).resolve().parents[1] / "patcher" / "assets"
+        canvas = Mock()
+        canvas.after.return_value = "timer"
+        brand = BrandLogo(canvas, assets)
+        with (patch("ig_brand.ImageTk.PhotoImage") as photo,
+              patch("ig_brand.animations_enabled", return_value=True),
+              patch("ig_brand.time.monotonic", return_value=10) as clock):
+            brand.layout(780)
+            still = brand.render_frame().tobytes()
+            brand.play()
+            clock.return_value = 11.5
+            brand.tick()
+            self.assertEqual(brand.frame, 45)
+            self.assertNotEqual(brand.render_frame().tobytes(), still)
+            brand.play()
+            self.assertEqual(brand.started, 10)
+
+            clock.return_value = 13.5
+            brand.tick()
+            self.assertIsNone(brand.job)
+            self.assertIsNone(brand.started)
+            self.assertEqual(photo.return_value.paste.call_args.args[0].tobytes(), still)
+
+            brand.play()
+            clock.return_value = 14
+            brand.tick()
+            brand.stop()
+            canvas.after_cancel.assert_called_once_with("timer")
+            self.assertEqual(photo.return_value.paste.call_args.args[0].tobytes(), still)
+        brand.destroy(SimpleNamespace(widget=canvas))
+
+    def test_system_motion_preference_uses_static_logo(self):
+        from ig_brand import BrandLogo
+
+        assets = Path(__file__).resolve().parents[1] / "patcher" / "assets"
+        canvas = Mock()
+        brand = BrandLogo(canvas, assets)
+        with (patch("ig_brand.ImageTk.PhotoImage"),
+              patch("ig_brand.animations_enabled", return_value=False)):
+            brand.layout(1060)
+            brand.play()
+        self.assertIsNone(brand.started)
+        self.assertIsNone(brand.sprite)
+        canvas.after.assert_not_called()
+        brand.destroy(SimpleNamespace(widget=canvas))
+
 
 class LauncherAudioTests(unittest.TestCase):
     def test_gain_changes_keep_playback_position_and_wrap(self):

@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import copy
-import math
 import sys
 import queue
 import threading
@@ -13,212 +12,66 @@ from pathlib import Path
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
+from ig_brand import BrandLogo
 from launcher_update import CHECK_INTERVAL_MS, announce_ready, download_and_launch, latest
+from ui_widgets import (
+    ACTIVE_HEADER, ACTIVE_PANEL, BG, BORDER, BUSY_BG, BUSY_EDGE, BUSY_RING, BUSY_TEXT,
+    CYAN, DETAIL_NAMES, GOLD, GOLD_HOVER, HOVER_PANEL, MUTED, PANEL, TEXT,
+    AnimatedBar, MusicSlider, PhaseSection, bind_hover as _bind_hover, detail_name,
+)
 
 PHASES = [
     ("scripts", "Реплики и сцены"), ("strings", "Органайзер и улики"),
     ("gk1", "Язык первой игры"), ("fonts", "Русские шрифты"),
     ("graphics", "Графика и звуки"),
 ]
-BG, PANEL, TEXT, MUTED = "#101923", "#162330", "#eff4f5", "#a7b7c7"
-GOLD, CYAN = "#e5be79", "#70d4d0"
-ACTIVE_PANEL, ACTIVE_HEADER = "#172a36", "#203d49"
-BUSY_BG, BUSY_TEXT, BUSY_EDGE, BUSY_RING = "#1b3f46", "#edf9f7", "#39646c", "#8de3d9"
+PHASE_WEIGHTS = {
+    "scripts": 4.0, "strings": 3.0, "gk1": 3.0, "fonts": 10.0, "graphics": 80.0,
+}
 DESCRIPTIONS = {
     "scripts": "Главы 1–5 и общая механика", "strings": "Улики, профили и меню",
     "gk1": "Немецкий → английский", "fonts": "Кириллица и размеры символов",
     "graphics": "Изображения, ролики и аудио",
 }
-DETAIL_NAMES = {
-    "script_ger": "Реплики пяти глав", "script_ger_trial": "Вступление и общая механика",
-    "strings_ger_main": "Улики, профили и меню", "strings_ger": "Общие подписи",
-    "gk1_script_ger": "Реплики первой игры", "gk1_script_ger_trial": "Вступление первой игры",
-    "font_data.unity3d": "Кириллица и размеры символов",
-    "gk2_mapbg": "Фоны и карты", "gk2_mapobj": "Предметы на картах",
-    "gk2_upcut": "Иллюстрации и крупные планы", "gk2_upcutlocal": "Надписи на иллюстрациях",
-    "gk2_cutdata": "Данные сцен", "gk2_cutobj": "Объекты в сценах",
-    "gk2_cutobjlocal": "Надписи в сценах", "gk2_bustup": "Портреты",
-    "gk2_movie": "Ролики", "gk2_se": "Звуки и выкрики",
-    "gk2_modelitem": "Модели улик", "gk2_modelitemlocal": "Надписи на моделях улик",
-    "gk2_idcom": "Оформление диалогов", "gk2_idlocal": "Подписи диалогов",
-    "gk2_logicchess": "Логические шахматы", "gk2_logickeyword": "Карточки логики",
-    "gk2_logickeywordlocal": "Надписи на карточках логики", "gk2_openinglocal": "Заставки",
-    "gk_common_ingameui": "Игровой интерфейс",
-    "localization-assets-german(de)": "Изображения интерфейса",
-    "localization-asset-tables-german(de)": "Привязки изображений интерфейса",
-}
 
 
-def detail_name(detail: str) -> str:
-    direct = DETAIL_NAMES.get(detail)
-    if direct:
-        return direct
-    stem = detail.removesuffix("_trial").replace("_classic", "").removesuffix("classic")
-    name = DETAIL_NAMES.get(stem)
-    if not name:
-        return detail
-    suffixes = []
-    if "classic" in detail:
-        suffixes.append("классика")
-    if detail.endswith("_trial"):
-        suffixes.append("вступление")
-    return " · ".join([name, *suffixes])
-
-
-class AnimatedBar(tk.Canvas):
-    """Ease toward measured progress; moving stripes never change the count."""
-    def __init__(self, master, **kwargs):
-        kwargs.pop("style", None)
-        kwargs.pop("maximum", None)
-        super().__init__(master, height=12, bg="#293949", highlightthickness=0, **kwargs)
-        self.target = self.value = 0.0
-        self.mode = "determinate"
-        self.running = False
-        self.born = time.monotonic()
-        self.drawn = None
-        self.after(33, self.animate)
-
-    def config(self, **kwargs):
-        if "mode" in kwargs:
-            self.mode = kwargs.pop("mode")
-        if "value" in kwargs:
-            self.target = max(0, min(100, float(kwargs.pop("value"))))
-        if kwargs:
-            super().config(**kwargs)
-
-    configure = config
-
-    def __setitem__(self, key, value):
-        self.config(**{key: value})
-
-    def start(self, interval=None):
-        self.running = True
-
-    def stop(self):
-        self.running = False
-
-    def animate(self):
-        self.value += (self.target - self.value) * .13
-        if abs(self.target - self.value) < .04:
-            self.value = self.target
-        width, height = self.winfo_width(), self.winfo_height()
-        age = time.monotonic() - self.born
-        if self.mode == "indeterminate" and self.running:
-            span = width * .25
-            left = (width - span) * (.5 - .5 * math.cos(age * 1.8))
-            right = left + span
-        else:
-            left, right = 0, width * self.value / 100
-        bounds = (width, height, round(left), round(right), self.running)
-        if bounds == self.drawn:
-            self.after(33, self.animate)
-            return
-        self.drawn = bounds
-        self.delete("all")
-        if right > left:
-            self.create_rectangle(left, 0, right, height, fill=CYAN, outline="")
-        self.after(33, self.animate)
-
-
-class PhaseSection(tk.Frame):
-    def __init__(self, master, title, description, toggle, reveal):
-        super().__init__(master, bg=PANEL, highlightthickness=1, highlightbackground=PANEL)
-        self.title = title
-        self.description = description
-        self.entries = {}
-        self.count = 0
-        self.all_records = False
-        self.header = tk.Frame(self, bg=PANEL)
-        self.header.pack(fill="x")
-        self.header.columnconfigure(0, weight=1)
-        self.button = tk.Button(self.header, anchor="w", bg=PANEL, fg=TEXT, width=1,
-                                relief="flat", bd=0, padx=9, pady=3, cursor="hand2",
-                                activebackground=ACTIVE_HEADER, activeforeground=TEXT,
-                                highlightcolor=CYAN, highlightthickness=1,
-                                font=("Segoe UI", 10), command=toggle)
-        self.button.grid(row=0, column=0, sticky="nsew")
-        self.button.bind("<Return>", lambda e: self.button.invoke() or "break")
-        self.button.bind("<FocusIn>", lambda e: reveal())
-        self.status = tk.Label(self.header, bg=PANEL, fg=MUTED, anchor="e",
-                               padx=11, font=("Segoe UI", 9), cursor="hand2")
-        self.status.grid(row=0, column=1, sticky="ns")
-        self.status.bind("<ButtonRelease-1>", lambda e: toggle())
-        self.details = tk.Frame(self, bg=ACTIVE_PANEL, padx=29, pady=5)
-        controls = tk.Frame(self.details, bg=ACTIVE_PANEL)
-        controls.pack(fill="x")
-        self.bar = AnimatedBar(controls)
-        self.bar.config(height=4)
-        self.bar.pack(side="left", fill="x", expand=True, pady=(1, 4))
-        self.records = tk.Label(self.details, bg=ACTIVE_PANEL, fg=MUTED, anchor="w",
-                                justify="left", font=("Segoe UI", 9))
-        self.records.pack(fill="x")
-        self.more = tk.Button(controls, command=self.toggle_records, bg=ACTIVE_PANEL,
-                               fg=CYAN, relief="flat", bd=0, cursor="hand2", padx=0, pady=2,
-                               activebackground=ACTIVE_HEADER, activeforeground=TEXT,
-                               font=("Segoe UI", 9))
-        self.set_records()
-        self.set_state("Ожидание")
-        self.expand(False)
-
-    def set_state(self, value, *, active=False, error=False):
-        background = ACTIVE_HEADER if active else PANEL
-        border = CYAN if active else GOLD if error else PANEL
-        self.config(highlightbackground=border)
-        self.header.config(bg=background)
-        self.button.config(bg=background)
-        color = GOLD if error else TEXT if active else CYAN if value == "Готово" else MUTED
-        self.status.config(text=value, bg=background, fg=color)
-
-    def expand(self, show):
-        arrow = "▾" if show else "▸"
-        self.button.config(text=f"{arrow}  {self.title}")
-        if show:
-            self.details.pack(fill="x")
-        else:
-            self.details.pack_forget()
-            self.all_records = False
-            self.set_records()
-
-    def set_records(self):
-        records = list(self.entries.items())
-        if not self.all_records:
-            records = records[-3:]
-        self.records.config(text="\n".join(
-            f"{'✓' if done else '•'}  {detail_name(name)}"
-            for name, done in records
-        ) if records else self.description)
-        if len(self.entries) > 3:
-            self.more.config(text="Свернуть список" if self.all_records else f"Все записи ({len(self.entries)})")
-            self.more.pack(side="right", padx=(10, 0))
-        else:
-            self.more.pack_forget()
-
-    def toggle_records(self):
-        self.all_records = not self.all_records
-        self.set_records()
-
-    def record(self, name, count, streaming):
-        if name:
-            self.entries[name] = not streaming or count > self.count or self.entries.get(name, False)
-            self.set_records()
-        self.count = count
-
-    def finish(self):
-        self.entries = dict.fromkeys(self.entries, True)
-        self.set_records()
-        self.set_state("Готово")
-        self.bar.stop()
-        self.bar.config(mode="determinate", value=100)
-
-    def reset(self):
-        self.entries.clear()
-        self.count = 0
-        self.set_records()
-        self.set_state("Ожидание")
-        self.expand(False)
-        self.bar.stop()
-        self.bar.config(mode="determinate", value=0)
-        self.bar.value = 0
+def version_presentation(tag: str | None, current_sha: str | None, manifest: dict) -> tuple[str, str, str, str]:
+    """Return (title, summary, cta, version_text) distinguishing installer vs translation updates."""
+    installed = manifest.get("release_tag")
+    installed_sha = manifest.get("content_sha")
+    if not installed:
+        return (
+            "Перевод готов к установке",
+            "Начните установку, когда игра закрыта",
+            "Установить перевод",
+            f"Установщик {tag}" if tag else "",
+        )
+    same_content = (
+        (bool(current_sha) and installed_sha == current_sha)
+        or (not installed_sha and bool(tag) and installed == tag)
+    )
+    if same_content:
+        if tag and installed != tag:
+            return (
+                "Установлен актуальный перевод",
+                "Обновился только установщик — переустанавливать перевод не нужно",
+                "Переустановить перевод",
+                f"Установщик {tag} · перевод актуален (от {installed})",
+            )
+        label = tag or installed
+        return (
+            "Установлен актуальный перевод",
+            "Перевод в игре уже соответствует этому выпуску",
+            "Переустановить перевод",
+            f"Версия {label} · перевод актуален" if label else "",
+        )
+    version_text = f"Перевод в игре {installed} → новый {tag}" if tag else f"Перевод в игре {installed}"
+    return (
+        "Доступно обновление перевода",
+        "Начните обновление, когда игра закрыта",
+        "Обновить перевод",
+        version_text,
+    )
 
 
 class Installer:
@@ -238,8 +91,8 @@ class Installer:
         if icon.exists():
             self.root.iconbitmap(default=str(icon))
             self.root.iconbitmap(str(icon))
-        width = min(1060, self.root.winfo_screenwidth() - 40)
-        height = min(820, self.root.winfo_screenheight() - 100)
+        width = min(980, self.root.winfo_screenwidth() - 40)
+        height = min(736, self.root.winfo_screenheight() - 100)
         self.root.geometry(f"{width}x{height}")
         self.root.minsize(min(780, width), min(570, height))
         self.root.configure(bg=BG)
@@ -252,6 +105,12 @@ class Installer:
         self.game = None
         self.audio = None
         self.music_volume = 35
+        self._saved_volume = 35
+        self._last_music_text = None
+        self._last_elapsed = None
+        self._last_subtitle = None
+        self._prepare_id = 0
+        self._prepare_cancel = threading.Event()
         self.log = []
         self.log_window = self.log_text = None
         self.audio_status = None
@@ -277,110 +136,155 @@ class Installer:
         self.root.report_callback_exception = self.report_ui_exception
         self.root.after(60, self.poll)
         self.root.after(150, self.tick)
-        threading.Thread(target=self.prepare, daemon=True).start()
+        self._start_prepare()
         if self.args.update_cache:
             self.root.after(0, self.check_updates)
 
-    def _build(self):
-        from PIL import Image
+    def _start_prepare(self):
+        self._prepare_cancel.set()
+        self._prepare_id += 1
+        self._prepare_cancel = threading.Event()
+        gen, cancel = self._prepare_id, self._prepare_cancel
+        threading.Thread(target=self.prepare, args=(gen, cancel), daemon=True).start()
 
+    def _build(self):
         style = ttk.Style(self.root)
         style.theme_use("clam")
-        style.configure("Load.Horizontal.TProgressbar", troughcolor="#293949",
-                        background=CYAN, borderwidth=0, lightcolor=CYAN, darkcolor=CYAN)
-        self.hero = tk.Canvas(self.root, height=212, bg="#203144", highlightthickness=0)
+        style.configure("Progress.Vertical.TScrollbar", background="#485e70", troughcolor="#15212d",
+                        bordercolor=BG, arrowcolor=TEXT, lightcolor="#485e70", darkcolor="#485e70")
+        self.hero = tk.Canvas(self.root, height=196, bg="#203144", highlightthickness=0)
         self.hero.pack(fill="x")
         self.hero_background = self.hero.create_image(0, 0, anchor="nw")
+        self.hero_left_photo = self.hero_left_geometry = None
+        self.hero_left_scrim = self.hero.create_image(0, 0, anchor="nw")
         self.hero.bind("<Configure>", self.draw_hero_background)
-        self.hero.create_text(28, 21, text="ACE ATTORNEY INVESTIGATIONS 2", anchor="nw",
-                              fill=GOLD, font=("Segoe UI", 12, "bold"), tags="hero_text")
+        self.hero_eyebrow = self.hero.create_text(
+            28, 18, text="ACE ATTORNEY INVESTIGATIONS 2", anchor="nw",
+            fill=GOLD, font=("Segoe UI", 11, "bold"), tags="hero_text")
         self.hero_headline = self.hero.create_text(
-            28, 50, text="Расследование\nначинается по-русски", anchor="nw",
-            fill=TEXT, font=("Segoe UI", 24, "bold"), tags="hero_text")
-        self.logo_photo = self.logo_image = self.logo_geometry = None
-        try:
-            with Image.open(self.assets / "ig-logo.png") as logo:
-                self.logo_image = logo.convert("RGBA")
-        except OSError:
-            # Older unpacked copies may not have the logo asset.
-            pass
-        self.logo = self.hero.create_image(0, 0, anchor="ne")
-        # Reserve the action row before allocating the flexible content area.
+            28, 44, text="Расследование\nначинается по-русски", anchor="nw",
+            fill=TEXT, font=("Segoe UI", 23, "bold"), tags="hero_text")
+        self.hero_scene = self.hero.create_text(
+            0, 0, text="", anchor="e", fill=TEXT, font=("Segoe UI", 10),
+            tags="scene", state="hidden")
+        self.logo_corner_photo = self.logo_corner_geometry = None
+        self.logo_corner = self.hero.create_image(0, 0, anchor="ne")
+        self.brand = BrandLogo(self.hero, self.assets)
+
+        # Reserve footer and subtle divider before allocating the flexible body.
         self.footer = tk.Frame(self.root, bg=BG)
-        self.footer.pack(side="bottom", fill="x", padx=28, pady=(10, 12))
+        self.footer.pack(side="bottom", fill="x", padx=28, pady=(12, 14))
+        tk.Frame(self.root, bg=BORDER, height=1).pack(side="bottom", fill="x")
+
         body = tk.Frame(self.root, bg=BG)
-        body.pack(fill="both", expand=True, padx=28, pady=(14, 6))
+        body.pack(fill="both", expand=True, padx=28, pady=(14, 8))
         top = tk.Frame(body, bg=BG)
         top.pack(fill="x")
         self.title = tk.Label(top, text="Готовим материалы дела…", bg=BG, fg=TEXT,
-                              font=("Segoe UI", 17, "bold"), anchor="w", justify="left",
+                              font=("Segoe UI", 16, "bold"), anchor="w", justify="left",
                               width=1, wraplength=1)
         self.title.grid(row=0, column=0, sticky="ew")
         self.elapsed = tk.Label(top, text="", bg=BG, fg=MUTED, font=("Segoe UI", 10))
         self.elapsed.grid(row=0, column=1, sticky="ne", padx=(12, 0))
         top.columnconfigure(0, weight=1)
         self.title.bind("<Configure>", lambda e: self.title.config(wraplength=max(1, e.width - 4)))
-        self.subtitle = tk.Label(body, text="Ищем установленную игру", bg=BG, fg=MUTED,
+
+        subtitle_row = tk.Frame(body, bg=BG)
+        subtitle_row.pack(fill="x", pady=(4, 10))
+        subtitle_row.columnconfigure(0, weight=1)
+        self.subtitle = tk.Label(subtitle_row, text="Ищем установленную игру", bg=BG, fg=MUTED,
                                  font=("Segoe UI", 10), anchor="w", justify="left", width=1)
-        self.subtitle.pack(fill="x", pady=(4, 10))
+        self.subtitle.grid(row=0, column=0, sticky="ew")
         self.subtitle.bind("<Configure>", lambda e: self.subtitle.config(wraplength=max(1, e.width - 4)))
+        self.folder_button = tk.Button(
+            subtitle_row, text="Изменить папку…", command=self.choose_game,
+            bg=PANEL, fg=TEXT, activebackground=HOVER_PANEL, activeforeground=TEXT,
+            disabledforeground="#5a6b7c", relief="flat", bd=0, padx=10, pady=3,
+            highlightthickness=1, highlightbackground=BORDER, cursor="hand2",
+            font=("Segoe UI", 9))
+        self.folder_button.grid(row=0, column=1, sticky="e", padx=(12, 0))
+        _bind_hover(self.folder_button, PANEL, HOVER_PANEL)
+
         self.overall = AnimatedBar(body)
-        self.overall.pack(fill="x")
-        summary_row = tk.Frame(body, bg=BG)
-        summary_row.pack(fill="x", pady=(4, 9))
-        self.summary = tk.Label(summary_row, text="Подготовка", bg=BG, fg=GOLD,
+        self.summary_row = tk.Frame(body, bg=BG)
+        self.summary_row.pack(fill="x", pady=(2, 8))
+        self.summary = tk.Label(self.summary_row, text="Подготовка", bg=BG, fg=GOLD,
                                 font=("Segoe UI", 9), anchor="w")
         self.summary.pack(side="left")
-        self.jump_button = tk.Button(summary_row, text="К текущему этапу", command=self.jump_to_phase,
+        self.jump_button = tk.Button(self.summary_row, text="К текущему этапу", command=self.jump_to_phase,
                                      bg=BG, fg=CYAN, activebackground=PANEL, activeforeground=TEXT,
                                      relief="flat", bd=0, padx=7, pady=1, font=("Segoe UI", 9),
                                      cursor="hand2")
+
         stage_panel = tk.Frame(body, bg=BG)
-        stage_panel.pack(fill="both")
-        self.version_label = tk.Label(stage_panel, text=self.args.release_tag or "", bg=BG,
+        stage_panel.pack(fill="both", expand=True)
+        self.version_bar = tk.Frame(stage_panel, bg=BG)
+        self.version_bar.columnconfigure(0, weight=1)
+        self.version_label = tk.Label(self.version_bar, text=self.args.release_tag or "", bg=BG,
                                       fg=MUTED, font=("Segoe UI", 9), anchor="w", justify="left", width=1)
+        self.version_label.grid(row=0, column=0, sticky="ew")
         self.version_label.bind("<Configure>", lambda e: self.version_label.config(wraplength=max(1, e.width - 4)))
+        self.rollback_button = tk.Button(
+            self.version_bar, text="Откатить перевод", command=self.restore,
+            bg=PANEL, fg=TEXT, activebackground=HOVER_PANEL, activeforeground=TEXT,
+            disabledforeground="#5a6b7c", relief="flat", bd=0, padx=10, pady=3,
+            highlightthickness=1, highlightbackground=BORDER, cursor="hand2",
+            font=("Segoe UI", 9))
+        _bind_hover(self.rollback_button, PANEL, HOVER_PANEL)
+        self.update_button = tk.Button(
+            self.version_bar, command=self.update,
+            bg=PANEL, fg=CYAN, activebackground=HOVER_PANEL, activeforeground=TEXT,
+            disabledforeground="#5a6b7c", relief="flat", bd=0, padx=10, pady=3,
+            highlightthickness=1, highlightbackground=BORDER, cursor="hand2",
+            font=("Segoe UI", 9))
+        _bind_hover(self.update_button, PANEL, HOVER_PANEL)
         if self.args.release_tag:
-            self.version_label.pack(side="bottom", fill="x", pady=(4, 0))
+            self.version_bar.pack(side="bottom", fill="x", pady=(8, 0))
         self._build_progress(stage_panel)
-        self.action = tk.Frame(self.footer, bg=GOLD, width=280, height=58)
+
+        self.action = tk.Frame(self.footer, bg=GOLD, width=280, height=54)
         self.action.pack(side="right")
         self.action.pack_propagate(False)
-        self.spinner = tk.Canvas(self.action, width=34, height=34, bg=GOLD, highlightthickness=0)
-        self.spinner_image = self.spinner.create_image(0, 0, anchor="nw")
-        self.start_button = tk.Button(self.action, text="Установить перевод", command=self.start,
-                                     state="disabled", bg=GOLD, fg=BG, relief="flat",
-                                     disabledforeground=BG, padx=8, font=("Segoe UI", 12, "bold"))
+        self.spinner = tk.Canvas(self.action, width=32, height=32, bg=BUSY_BG, highlightthickness=0)
+        self.start_button = tk.Button(
+            self.action, text="Установить перевод", command=self.start,
+            state="disabled", bg=GOLD, fg=BG, activebackground=GOLD_HOVER,
+            activeforeground=BG, relief="flat", bd=0, cursor="hand2",
+            disabledforeground="#4e4637", padx=8, font=("Segoe UI", 12, "bold"))
         self.start_button.pack(side="right", fill="both", expand=True)
+        self.start_button.bind(
+            "<Enter>",
+            lambda e: (self.start_button.config(bg=GOLD_HOVER), self.action.config(bg=GOLD_HOVER))
+            if not self.busy and str(self.start_button.cget("state")) == "normal" else None,
+            add="+",
+        )
+        self.start_button.bind(
+            "<Leave>",
+            lambda e: (self.start_button.config(bg=GOLD), self.action.config(bg=GOLD))
+            if not self.busy else None,
+            add="+",
+        )
+
         music = tk.Frame(self.footer, bg=BG)
-        music.pack(side="left", padx=(0, 14))
+        music.pack(side="left", padx=(0, 16))
         self.music_label = tk.Label(music, text="Музыка · ожидание", bg=BG, fg=MUTED,
-                                    font=("Segoe UI", 9), anchor="w", bd=0, padx=0, highlightthickness=0)
-        self.music_label.pack(fill="x")
-        style.configure("Music.Horizontal.TScale", background=CYAN, troughcolor="#293949",
-                        sliderlength=18, sliderthickness=18, borderwidth=0, gripcount=0)
-        style.map("Music.Horizontal.TScale", background=[("disabled", "#495867"), ("active", TEXT)])
-        style.configure("Progress.Vertical.TScrollbar", background="#53697b", troughcolor="#1d2b39",
-                        bordercolor=BG, arrowcolor=TEXT, lightcolor="#53697b", darkcolor="#53697b")
-        self.music_slider = ttk.Scale(music, from_=0, to=100, length=172,
-                                     style="Music.Horizontal.TScale", command=self.set_music_volume)
-        self.music_slider.set(self.music_volume)
+                                    font=("Segoe UI", 9), anchor="w", bd=0, padx=0,
+                                    highlightthickness=0, cursor="hand2")
+        self.music_label.pack(fill="x", padx=(6, 0))
+        self.music_label.bind("<ButtonRelease-1>", lambda e: self.toggle_mute())
+        self.music_slider = MusicSlider(music, length=168, value=self.music_volume,
+                                        command=self.set_music_volume)
         self.music_slider.state(["disabled"])
-        self.music_slider.pack(fill="x")
-        for button, value in (("Home", 0), ("End", 100)):
-            self.music_slider.bind(f"<{button}>", lambda e, n=value: self.music_slider.set(n) or "break")
-        tk.Button(self.footer, text="Журнал", command=self.show_log, bg=BG, fg=MUTED,
-                  relief="flat", padx=10, pady=9).pack(side="left")
-        self.folder_button = tk.Button(self.footer, text="Папка игры…", command=self.choose_game, state="disabled",
-                                       bg=BG, fg=MUTED, relief="flat", pady=9)
-        self.folder_button.pack(side="left")
-        self.version_actions = tk.Frame(self.root, bg=BG)
-        self.version_actions.columnconfigure(0, weight=1)
-        self.update_button = tk.Button(self.version_actions, command=self.update, bg=PANEL, fg=TEXT,
-                                       relief="flat", padx=10, pady=3)
-        self.rollback_button = tk.Button(self.version_actions, text="Вернуть предыдущую версию перевода",
-                                         command=self.restore, bg=PANEL, fg=TEXT,
-                                         relief="flat", padx=10, pady=3)
+        self.music_slider.pack(fill="x", pady=(2, 0))
+
+        self.log_button = tk.Button(
+            self.footer, text="Журнал", command=self.show_log,
+            bg=PANEL, fg=MUTED, activebackground=HOVER_PANEL, activeforeground=TEXT,
+            relief="flat", bd=0, padx=12, pady=7, cursor="hand2",
+            highlightthickness=1, highlightbackground=BORDER, font=("Segoe UI", 9))
+        self.log_button.pack(side="left")
+        _bind_hover(self.log_button, PANEL, HOVER_PANEL, MUTED, TEXT)
+
         self.root.bind("<Configure>", self.resize_hero)
 
     def _build_progress(self, body):
@@ -397,8 +301,7 @@ class Installer:
         grid = tk.Frame(self.viewport, bg=BG)
         window = self.viewport.create_window(0, 0, window=grid, anchor="nw")
         self.viewport.bind("<Configure>", lambda e: self.viewport.itemconfigure(window, width=e.width))
-        grid.bind("<Configure>", lambda e: self.viewport.config(
-            scrollregion=self.viewport.bbox(window), height=e.height))
+        grid.bind("<Configure>", lambda e: self.viewport.config(scrollregion=self.viewport.bbox(window)))
         self.root.bind("<MouseWheel>", self.progress_wheel)
         self.viewport.bind("<Button-1>", lambda e: self.viewport.focus_set())
         for key, amount, unit in (("Up", -1, "units"), ("Down", 1, "units"),
@@ -409,7 +312,7 @@ class Installer:
         for i, (key, title) in enumerate(phases):
             row = PhaseSection(grid, title, DESCRIPTIONS[key], lambda k=key: self.toggle_phase(k),
                                lambda k=key: self.show_phase(k, header_only=True))
-            row.grid(row=i, column=0, sticky="nsew", pady=(0, 3))
+            row.grid(row=i, column=0, sticky="nsew", pady=(0, 4))
             self.rows[key] = row
         grid.columnconfigure(0, weight=1)
 
@@ -512,47 +415,104 @@ class Installer:
 
     def resize_hero(self, event):
         if event.widget is self.root:
-            short = event.height < 700
-            self.hero.itemconfigure(self.hero_headline, font=("Segoe UI", 19 if short else 24, "bold"))
+            short = event.height < 640
+            tall = event.height > 760
+            if short:
+                eyebrow_size, headline_size = 10, 18
+                eyebrow_y, headline_y = 14, 36
+            elif tall:
+                extra = min(1.0, (event.height - 760) / 260)
+                eyebrow_size = round(11 + 2 * extra)
+                headline_size = round(23 + 7 * extra)
+                eyebrow_y = round(18 + 20 * extra)
+                headline_y = eyebrow_y + eyebrow_size + 16
+            else:
+                eyebrow_size, headline_size = 11, 23
+                eyebrow_y, headline_y = 18, 44
+            self.hero.itemconfigure(self.hero_eyebrow, font=("Segoe UI", eyebrow_size, "bold"))
+            self.hero.coords(self.hero_eyebrow, 28, eyebrow_y)
+            self.hero.itemconfigure(self.hero_headline, font=("Segoe UI", headline_size, "bold"))
+            self.hero.coords(self.hero_headline, 28, headline_y)
             bottom = self.hero.bbox(self.hero_headline)[3]
-            self.hero.config(height=max(156, bottom + 26) if short else max(212, bottom + 42))
-            self.hero.coords("scene", event.width - 28, self.hero_caption_y())
-            self.hero.itemconfigure("scene", state="hidden" if short else "normal")
+            if short:
+                hero_height = max(132, bottom + 18)
+            else:
+                # Give extra vertical window space to the hero artwork instead of empty space below stages.
+                min_hero = max(188, bottom + 32)
+                hero_height = max(min_hero, min(round(event.height * 0.54), event.height - 548))
+            self.hero.config(height=hero_height)
+            self.hero.coords(self.hero_scene, event.width - 28, hero_height - 18)
+            has_scene = bool(getattr(self, "displayed_scene", None))
+            self.hero.itemconfigure(self.hero_scene, state="normal" if (not short and has_scene) else "hidden")
+            self.draw_left_scrim(event.width, hero_height)
             self.draw_logo(event.width)
+
+    def draw_left_scrim(self, window_width, hero_height):
+        scrim_width = min(window_width, max(380, min(680, round(window_width * 0.48))))
+        geometry = (scrim_width, hero_height)
+        if self.hero_left_geometry == geometry or min(geometry) <= 1:
+            return
+        from PIL import Image, ImageTk
+
+        try:
+            import numpy as np
+            x = np.linspace(0.0, 1.0, scrim_width, dtype=np.float32)
+            # Solid dark hold on the left, smooth fade to 0 on the right.
+            t = np.clip((x - 0.32) / 0.68, 0.0, 1.0)
+            fade = 1.0 - (t * t * (3.0 - 2.0 * t))
+            row = np.rint(185.0 * fade).astype(np.uint8)
+            alpha_arr = np.broadcast_to(row, (hero_height, scrim_width))
+            alpha = Image.fromarray(alpha_arr, mode="L")
+        except Exception:
+            row = []
+            for i in range(scrim_width):
+                t = max(0.0, min(1.0, (i / max(1, scrim_width - 1) - 0.32) / 0.68))
+                row.append(round(185.0 * (1.0 - t * t * (3.0 - 2.0 * t))))
+            alpha = Image.new("L", (scrim_width, hero_height))
+            alpha.putdata(row * hero_height)
+        scrim = Image.new("RGBA", (scrim_width, hero_height), BG)
+        scrim.putalpha(alpha)
+        self.hero_left_photo = ImageTk.PhotoImage(scrim, master=self.hero)
+        self.hero.itemconfigure(self.hero_left_scrim, image=self.hero_left_photo)
+        self.hero_left_geometry = geometry
 
     def draw_logo(self, window_width):
         from PIL import Image, ImageTk
 
-        if self.logo_image is None:
+        if self.brand.static is None:
             return
-        self.hero.coords(self.logo, window_width, 0)
-        logo_width = min(72, max(32, round(48 * math.sqrt(window_width / 660))))
+        self.brand.layout(window_width)
+        self.hero.coords(self.logo_corner, window_width, 0)
         fraction = min(1, max(0, (window_width - 780) / 280))
         corner_width = round(180 + 28 * fraction)
         corner_height = round(116 + 16 * fraction)
         solid_width = round(90 + 10 * fraction)
         solid_height = round(67 + 11 * fraction)
-        geometry = (logo_width, corner_width, corner_height, solid_width, solid_height)
-        if self.logo_geometry == geometry:
+        geometry = (corner_width, corner_height, solid_width, solid_height)
+        if self.logo_corner_geometry == geometry:
             return
 
-        def smoothstep(value):
-            value = min(1, value)
-            return value * value * (3 - 2 * value)
-
-        horizontal = [smoothstep(x / (corner_width - solid_width)) for x in range(corner_width)]
-        vertical = [smoothstep(y / (corner_height - solid_height)) for y in reversed(range(corner_height))]
-        alpha = Image.new("L", (corner_width, corner_height))
-        alpha.putdata([round(216 * x * y) for y in vertical for x in horizontal])
+        try:
+            import numpy as np
+            hx = np.clip(np.arange(corner_width, dtype=np.float32) / max(1, corner_width - solid_width), 0.0, 1.0)
+            hy = np.clip(np.arange(corner_height - 1, -1, -1, dtype=np.float32) / max(1, corner_height - solid_height), 0.0, 1.0)
+            hx = hx * hx * (3.0 - 2.0 * hx)
+            hy = hy * hy * (3.0 - 2.0 * hy)
+            alpha = Image.fromarray(np.rint(216.0 * hy[:, None] * hx[None, :]).astype(np.uint8), mode="L")
+        except Exception:
+            def smoothstep(value):
+                value = min(1, value)
+                return value * value * (3 - 2 * value)
+            horizontal = [smoothstep(x / (corner_width - solid_width)) for x in range(corner_width)]
+            vertical = [smoothstep(y / (corner_height - solid_height)) for y in reversed(range(corner_height))]
+            alpha = Image.new("L", (corner_width, corner_height))
+            alpha.putdata([round(216 * x * y) for y in vertical for x in horizontal])
         corner = Image.new("RGBA", alpha.size, BG)
         corner.putalpha(alpha)
 
-        logo_height = round(logo_width * self.logo_image.height / self.logo_image.width)
-        logo = self.logo_image.resize((logo_width, logo_height), Image.Resampling.LANCZOS)
-        corner.alpha_composite(logo, (corner_width - 28 - logo_width, 20))
-        self.logo_photo = ImageTk.PhotoImage(corner, master=self.hero)
-        self.hero.itemconfigure(self.logo, image=self.logo_photo)
-        self.logo_geometry = geometry
+        self.logo_corner_photo = ImageTk.PhotoImage(corner, master=self.hero)
+        self.hero.itemconfigure(self.logo_corner, image=self.logo_corner_photo)
+        self.logo_corner_geometry = geometry
 
     def hero_caption_y(self):
         return int(self.hero.cget("height")) - 20
@@ -607,16 +567,33 @@ class Installer:
     def refresh_versions(self):
         from aai2ru import BACKUP_DIR, load_manifest
 
-        enabled = "normal" if not (self.busy or self.updating or self.preparing) else "disabled"
-        self.folder_button.config(state=enabled)
-        if not self.started:
-            self.start_button.config(state=enabled if self.ready else "disabled")
+        idle = not (self.busy or self.updating)
+        enabled = "normal" if (idle and not self.preparing) else "disabled"
+        # Allow changing folder even while searching drives; hide it during install/rollback.
         if self.busy:
-            self.version_label.pack_forget()
-            self.version_actions.pack_forget()
+            self.folder_button.grid_remove()
+        else:
+            self.folder_button.grid(row=0, column=1, sticky="e", padx=(12, 0))
+            self.folder_button.config(state="normal" if idle else "disabled")
+        if self.busy:
+            self.version_bar.pack_forget()
             return
 
         manifest = load_manifest(self.game / BACKUP_DIR) if self.game and not self.args.preview else {}
+        tag = self.args.release_tag
+        current_sha = getattr(self.args, "content_sha", None)
+        if not self.started:
+            if self.ready and not self.args.preview:
+                title, summary, cta, version_text = version_presentation(tag, current_sha, manifest)
+                self.title.config(text=title)
+                self.summary.config(text=summary)
+            else:
+                cta = "Установить перевод"
+                version_text = f"Установщик {tag}" if tag else ""
+            self.start_button.config(text=cta, state=enabled if self.ready else "disabled")
+        else:
+            _, _, _, version_text = version_presentation(tag, current_sha, manifest)
+
         if self.release:
             if not self.updating:
                 self.update_button.config(text="Обновить установщик")
@@ -624,28 +601,21 @@ class Installer:
             self.update_button.grid(row=0, column=2, padx=(8, 0))
         else:
             self.update_button.grid_remove()
-        installed = manifest.get("release_tag")
-        tag = self.args.release_tag
-        version_text = " · ".join(part for part in (
-            f"Установщик {tag}" if tag else "",
-            f"Перевод {installed}" if installed else "",
-        ) if part)
+
         self.version_label.config(text=version_text)
-        if version_text:
-            pane = self.viewport.master
-            self.version_label.pack(side="bottom", fill="x", pady=(4, 0),
-                                    before=pane if pane.winfo_manager() else None)
-        else:
-            self.version_label.pack_forget()
+
         if manifest.get("rollback"):
             self.rollback_button.config(state=enabled)
-            self.rollback_button.grid(row=0, column=1)
+            self.rollback_button.grid(row=0, column=1, padx=(8, 0))
         else:
             self.rollback_button.grid_remove()
-        if self.release or manifest.get("rollback"):
-            self.version_actions.pack(side="bottom", fill="x", padx=28, after=self.footer)
+
+        if version_text or self.release or manifest.get("rollback"):
+            pane = self.viewport.master
+            self.version_bar.pack(side="bottom", fill="x", pady=(8, 0),
+                                  before=pane if pane.winfo_manager() else None)
         else:
-            self.version_actions.pack_forget()
+            self.version_bar.pack_forget()
         return manifest.get("rollback_tag") or "до последнего обновления"
 
     def restore(self):
@@ -657,36 +627,56 @@ class Installer:
                                parent=self.root):
             self.start(rollback=True)
 
-    def prepare(self):
+    def prepare(self, gen=0, cancel=None):
+        def emit(event):
+            if cancel is not None and cancel.is_set():
+                return False
+            self.events.put({"gen": gen, **event})
+            return True
+
+        found_game = None
+        chapters_ok = False
         try:
             import locate
-            game = locate.find_game(self.args.game_path, progress=lambda s: self.events.put({"kind": "log", "text": s}))
-            if not game:
-                self.events.put({"kind": "missing"})
+            game = locate.find_game(
+                self.args.game_path,
+                progress=lambda s: emit({"kind": "log", "text": s}),
+                cancel=cancel,
+            )
+            if cancel is not None and cancel.is_set():
                 return
-            self.game = game
+            if not game:
+                emit({"kind": "missing"})
+                return
+            found_game = game
             from loading_assets import prepare, check_chapters
             from aai2ru import data_dir
             try:
-                check_chapters(data_dir(self.args.data), self.events.put)
+                check_chapters(data_dir(self.args.data), lambda ev: emit(ev))
             except (OSError, ValueError, TypeError) as exc:
-                self.events.put({"kind": "log", "text": traceback.format_exc()})
-                self.events.put({"kind": "data_error", "text": str(exc)})
+                emit({"kind": "log", "text": traceback.format_exc()})
+                emit({"kind": "data_error", "text": str(exc)})
                 return
-            self.data_ok = True
+            chapters_ok = True
+            if cancel is not None and cancel.is_set():
+                return
             assets = prepare(game, Path(self.temp.name))
-            self.events.put({"kind": "assets", **assets})
+            if not emit({"kind": "assets", **assets}):
+                return
             from loading_audio import LoadingAudio
             audio = LoadingAudio()
             audio.start(game)
-            self.events.put({"kind": "audio", "audio": audio})
-            self.events.put({"kind": "ready", "path": str(game)})
+            if not emit({"kind": "audio", "audio": audio}):
+                audio.stop()
+                return
+            emit({"kind": "ready", "path": str(game), "game": game})
         except Exception as exc:
-            self.events.put({"kind": "log", "text": traceback.format_exc()})
-            self.events.put({"kind": "prepare_error", "text": str(exc)})
+            emit({"kind": "log", "text": traceback.format_exc()})
+            emit({"kind": "prepare_error", "text": str(exc),
+                  "game": found_game, "data_ok": chapters_ok})
 
     def choose_game(self):
-        if self.updating or self.busy or self.preparing:
+        if self.updating or self.busy:
             return
         folder = filedialog.askdirectory(title="Выберите папку с GK12.exe")
         if folder:
@@ -699,13 +689,12 @@ class Installer:
             self.preparing = True
             self.reset_progress()
             self.title.config(text="Ищем установленную игру")
-            self.subtitle.config(text="")
+            self.subtitle.config(text=folder)
             self.summary.config(text="Подготовка")
             self.update_music_status()
             self.args.game_path = folder
-            self.folder_button.config(state="disabled")
             self.refresh_versions()
-            threading.Thread(target=self.prepare, daemon=True).start()
+            self._start_prepare()
 
     def reset_progress(self):
         self.started = self.active = self.last_progress = None
@@ -715,6 +704,7 @@ class Installer:
         self.overall.stop()
         self.overall.config(mode="determinate", value=0)
         self.overall.value = 0
+        self.overall.pack_forget()
         self.expanded_phases.clear()
         for row in self.rows.values():
             row.reset()
@@ -744,6 +734,8 @@ class Installer:
         self.progress_description = "Проверяем резервную копию" if rollback else "Готовим файлы игры"
         self.subtitle.config(text=self.progress_description)
         self.summary.config(text="Восстановление файлов" if rollback else f"Завершено этапов: 0 из {len(self.rows)}")
+        if not self.overall.winfo_manager():
+            self.overall.pack(fill="x", before=self.summary_row, pady=(0, 5))
         if rollback:
             self.viewport.master.pack_forget()
             self.overall.config(mode="indeterminate")
@@ -778,8 +770,19 @@ class Installer:
             code = 1
         self.events.put({"kind": "finished", "code": code, "failure": failure})
 
+    def _overall_percent(self, active_key=None, active_fraction=0.0):
+        total_weight = sum(PHASE_WEIGHTS.get(k, 1.0) for k in self.rows) or 1.0
+        done_weight = sum(PHASE_WEIGHTS.get(k, 1.0) for k in self.completed if k in self.rows)
+        if active_key and active_key not in self.completed and active_key in self.rows:
+            done_weight += PHASE_WEIGHTS.get(active_key, 1.0) * max(0.0, min(1.0, active_fraction))
+        return 100.0 * done_weight / total_weight
+
     def handle(self, event):
         kind = event.get("kind")
+        if "gen" in event and event["gen"] != getattr(self, "_prepare_id", 0):
+            if kind == "audio" and event.get("audio"):
+                event["audio"].stop()
+            return False
         if kind == "log":
             self.append_log(event["text"])
         elif kind == "update_available":
@@ -795,6 +798,8 @@ class Installer:
             self.close()
             return True
         elif kind == "audio":
+            if self.audio:
+                self.audio.stop()
             self.audio = event["audio"]
             self.audio.set_volume(self.music_volume / 100)
         elif kind == "assets":
@@ -810,11 +815,16 @@ class Installer:
                 self.draw_hero_background()
         elif kind in ("ready", "prepare_error"):
             self.preparing = False
+            if event.get("game") is not None:
+                self.game = event["game"]
+            elif event.get("path"):
+                self.game = Path(event["path"])
+            if kind == "ready" or event.get("data_ok"):
+                self.data_ok = True
             self.ready = self.game is not None and self.data_ok
             if self.ready:
                 self.append_log("Игра найдена: " + str(self.game))
             self.start_button.config(state="normal" if self.ready else "disabled")
-            self.folder_button.config(state="normal")
             self.title.config(text="Перевод готов к установке" if self.ready else "Нужна папка игры")
             self.subtitle.config(text=str(self.game) if self.ready else event.get("text", ""))
             if kind == "prepare_error":
@@ -827,9 +837,8 @@ class Installer:
         elif kind == "missing":
             self.preparing = False
             self.title.config(text="Укажите папку игры")
-            self.subtitle.config(text="Выберите папку с GK12.exe кнопкой внизу")
+            self.subtitle.config(text="Нажмите «Изменить папку…» и выберите папку с GK12.exe")
             self.summary.config(text="")
-            self.folder_button.config(state="normal")
             self.refresh_versions()
         elif kind == "chapter":
             self.append_log(f"Глава {event['chapter']}: данные проверены, записей {event['count']}.")
@@ -840,13 +849,13 @@ class Installer:
             self.subtitle.config(text=event["text"])
             self.summary.config(text="Подробности в журнале")
             self.append_log("Ошибка данных: " + event["text"])
-            self.folder_button.config(state="normal")
             self.refresh_versions()
         elif kind == "phase" and event.get("id") in self.rows:
             key = event["id"]
             self.append_log("Этап: " + event.get("title", key))
             self.active = key
             self.last_progress = time.monotonic()
+            self._last_subtitle = None
             row = self.rows[key]
             row.set_state("В работе", active=True)
             row.bar.config(mode="indeterminate")
@@ -862,16 +871,18 @@ class Installer:
             key = event["id"]
             row = self.rows[key]
             self.last_progress = time.monotonic()
+            self._last_subtitle = None
             total = event.get("total", 0)
             count = event.get("current", 0)
-            self.progress_description = DESCRIPTIONS[key]
+            detail = event.get("detail")
+            label = detail_name(detail) if detail else DESCRIPTIONS[key]
+            self.progress_description = label
             if total:
                 row.bar.stop()
                 row.bar.config(mode="determinate", value=100 * count / total)
-                self.overall["value"] = 100 * (len(self.completed) + count / total) / len(self.rows)
+                self.overall["value"] = self._overall_percent(key, count / total)
                 row.set_state(f"{count} из {total}", active=key == self.active)
                 self.progress_description += f" · {count} из {total}"
-            detail = event.get("detail")
             row.record(detail, count, streaming=key == "graphics")
             if key == "graphics" and detail and detail != self.graphics_detail:
                 self.graphics_detail = detail
@@ -887,10 +898,11 @@ class Installer:
                 self.jump_button.pack_forget()
             row.finish()
             self.set_expanded_phases(self.expanded_phases - {key})
-            self.overall["value"] = 100 * len(self.completed) / len(self.rows)
+            self.overall["value"] = self._overall_percent()
             self.summary.config(text=f"Завершено этапов: {len(self.completed)} из {len(self.rows)}")
             if len(self.completed) == len(self.rows):
                 self.last_progress = time.monotonic()
+                self._last_subtitle = None
                 self.title.config(text="Завершаем установку")
                 self.progress_description = "Сохраняем итоговое состояние"
                 self.subtitle.config(text=self.progress_description)
@@ -903,7 +915,7 @@ class Installer:
                 self.spinner_job = None
             self.jump_button.pack_forget()
             self.action.config(bg=GOLD, highlightthickness=0)
-            self.start_button.config(bg=GOLD, fg=BG, activebackground="#f0cd90", disabledforeground=BG)
+            self.start_button.config(bg=GOLD, fg=BG, activebackground=GOLD_HOVER, disabledforeground="#4e4637")
             action = "Откат" if self.rollback else "Установка"
             self.append_log("Предпросмотр завершён." if self.args.preview else
                             f"{action}: {'готово' if not self.code else 'ошибка'}.")
@@ -934,7 +946,11 @@ class Installer:
                 self.overall["value"] = 100
                 if self.audio:
                     self.audio.play_complete()
-            self.start_button.config(text="Закрыть", state="normal", command=self.close)
+                self.start_button.config(text="Закрыть", state="normal", command=self.close)
+            else:
+                retry_label = "Повторить откат" if self.rollback else "Повторить установку"
+                retry_cmd = (lambda: self.start(rollback=self.rollback)) if hasattr(self, "start") else self.close
+                self.start_button.config(text=retry_label, state="normal", command=retry_cmd)
             self.refresh_versions()
 
     def poll(self):
@@ -953,17 +969,24 @@ class Installer:
     def tick(self):
         self.root.after(150, self.tick)
         if self.started and self.busy:
-            seconds = int(time.monotonic() - self.started)
-            self.elapsed.config(text=f"{seconds // 60:02d}:{seconds % 60:02d}")
-            if self.last_progress and time.monotonic() - self.last_progress >= 30:
-                self.subtitle.config(text=f"{self.progress_description} · Этот шаг может занять несколько минут.")
+            now = time.monotonic()
+            seconds = int(now - self.started)
+            elapsed_text = f"{seconds // 60:02d}:{seconds % 60:02d}"
+            if elapsed_text != getattr(self, "_last_elapsed", None):
+                self._last_elapsed = elapsed_text
+                self.elapsed.config(text=elapsed_text)
+            if self.last_progress and now - self.last_progress >= 30:
+                hint = f"{self.progress_description} · Этот шаг может занять несколько минут."
+                if hint != getattr(self, "_last_subtitle", None):
+                    self._last_subtitle = hint
+                    self.subtitle.config(text=hint)
             scene = self.scenes[(seconds // 7) % len(self.scenes)] if self.scenes else None
             if scene and scene != getattr(self, "displayed_scene", None):
                 self.displayed_scene = scene
-                self.hero.delete("scene")
-                self.hero.create_text(self.hero.winfo_width() - 28, self.hero_caption_y(), text=scene, anchor="e",
-                                      fill=TEXT, font=("Segoe UI", 10), tags="scene",
-                                      state="hidden" if self.root.winfo_height() < 700 else "normal")
+                self.hero.itemconfigure(
+                    self.hero_scene, text=scene,
+                    state="hidden" if self.root.winfo_height() < 640 else "normal",
+                )
         self.update_music_status()
 
     def animate_spinner(self):
@@ -982,25 +1005,27 @@ class Installer:
         self.spinner_job = self.root.after(40, self.animate_spinner)
 
     def draw_ring(self, start, span):
-        from PIL import Image, ImageDraw, ImageTk
-
-        size, center, radius, weight = 136, 68, 46, 10
-        image = Image.new("RGB", (size, size), BUSY_BG)
-        draw = ImageDraw.Draw(image)
-        ring = (center - radius, center - radius, center + radius, center + radius)
-        draw.ellipse(ring, outline=BUSY_EDGE, width=weight)
+        self.spinner.delete("all")
+        box = (5, 5, 27, 27)
+        self.spinner.create_oval(*box, outline=BUSY_EDGE, width=3)
         if span >= 360:
-            draw.ellipse(ring, outline=BUSY_RING, width=weight)
+            self.spinner.create_oval(*box, outline=BUSY_RING, width=3)
         elif span:
-            draw.arc(ring, start, start + span, fill=BUSY_RING, width=weight)
-            for angle in (start, start + span):
-                angle = math.radians(angle)
-                x = center + (radius - weight / 2) * math.cos(angle)
-                y = center + (radius - weight / 2) * math.sin(angle)
-                offset = weight / 2
-                draw.ellipse((x - offset, y - offset, x + offset, y + offset), fill=BUSY_RING)
-        self.ring_photo = ImageTk.PhotoImage(image.resize((34, 34), Image.Resampling.LANCZOS))
-        self.spinner.itemconfigure(self.spinner_image, image=self.ring_photo)
+            # Tk angles go counter-clockwise from 3 o'clock; convert from clockwise.
+            self.spinner.create_arc(*box, start=-start, extent=-span,
+                                    style="arc", outline=BUSY_RING, width=3)
+
+    def toggle_mute(self):
+        if self.audio_status != "playing":
+            return
+        if self.music_volume > 0:
+            self._saved_volume = self.music_volume
+            self.music_slider.set(0)
+            self.set_music_volume(0)
+        else:
+            restored = self._saved_volume or 35
+            self.music_slider.set(restored)
+            self.set_music_volume(restored)
 
     def set_music_volume(self, value):
         self.music_volume = round(float(value))
@@ -1011,7 +1036,7 @@ class Installer:
     def update_music_status(self):
         if self.audio and self.audio.available:
             status = "playing"
-            text = f"Музыка · {self.music_volume}%"
+            text = "Музыка · выкл." if self.music_volume == 0 else f"Музыка · {self.music_volume}%"
         elif self.audio and self.audio.error:
             status, text = "error", "Музыка недоступна"
         elif self.started and not self.busy:
@@ -1027,7 +1052,10 @@ class Installer:
                 self.append_log("Музыка готова.")
             elif status == "error":
                 self.append_log("Музыка недоступна: " + self.audio.error)
-        self.music_label.config(text=text, fg=TEXT if status == "playing" else MUTED)
+        fg = TEXT if status == "playing" else MUTED
+        if (text, fg) != getattr(self, "_last_music_text", None):
+            self._last_music_text = (text, fg)
+            self.music_label.config(text=text, fg=fg)
 
     def append_log(self, message):
         line = time.strftime("%H:%M:%S") + "  " + message
@@ -1063,9 +1091,7 @@ class Installer:
             messagebox.showinfo("Идёт обновление" if self.updating else "Перевод",
                                 "Дождитесь окончания операции. Окно можно свернуть.")
             return
-        if self.preparing:
-            messagebox.showinfo("Подготовка", "Дождитесь окончания поиска и загрузки оформления.")
-            return
+        self._prepare_cancel.set()
         if self.audio:
             self.audio.stop()
         self.temp.cleanup()

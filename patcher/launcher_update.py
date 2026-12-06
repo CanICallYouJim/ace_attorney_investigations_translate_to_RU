@@ -45,6 +45,14 @@ def release_tag(data: Path) -> str | None:
         return None
 
 
+def content_sha(data: Path) -> str | None:
+    try:
+        value = read_json(data / "version.json", {}).get("content_sha")
+        return value if isinstance(value, str) and re.fullmatch(r"[0-9a-f]{12,64}", value) else None
+    except (OSError, ValueError, TypeError, AttributeError):
+        return None
+
+
 @dataclass(frozen=True)
 class Release:
     tag: str
@@ -197,6 +205,9 @@ def download_and_launch(folder: Path, release: Release, arguments: list[str], *,
             try:
                 request = Request(release.url, headers={"User-Agent": "AAI2-RU"})
                 with urlopen(request, timeout=20) as source, partial.open("wb") as output:
+                    final_url = source.geturl() if hasattr(source, "geturl") else None
+                    if final_url and not final_url.startswith("https://"):
+                        raise ValueError("Небезопасное перенаправление при загрузке установщика.")
                     remaining = release.size
                     deadline = time.monotonic() + 15 * 60
                     while chunk := source.read1(256 * 1024):

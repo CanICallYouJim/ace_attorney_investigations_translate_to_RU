@@ -82,9 +82,10 @@ def prepare(game: Path, output: Path) -> dict:
             for obj in env.objects:
                 if obj.type.name == "Texture2D" and obj.peek_name() == "map00":
                     image = obj.read().image.convert("RGB")
-                    image = ImageOps.fit(image, (1100, 700), method=Image.Resampling.LANCZOS)
-                    image = ImageEnhance.Color(image).enhance(0.65)
-                    image = ImageEnhance.Brightness(image).enhance(0.48)
+                    if image.width > 1920 or image.height > 1200:
+                        image.thumbnail((1920, 1200), Image.Resampling.LANCZOS)
+                    image = ImageEnhance.Color(image).enhance(0.68)
+                    image = ImageEnhance.Brightness(image).enhance(0.52)
                     output = Path(output)
                     output.mkdir(parents=True, exist_ok=True)
                     target = output / "loading-background.png"

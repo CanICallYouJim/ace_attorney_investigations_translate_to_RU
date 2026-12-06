@@ -261,7 +261,7 @@ def run(args) -> int:
         return install(args, game, backup, emit)
 
     from install_history import History
-    from launcher_update import release_tag
+    from launcher_update import content_sha, release_tag
     from local_state import locked
 
     problem = preflight(game, 0)
@@ -278,15 +278,15 @@ def run(args) -> int:
                 history.recover(load_manifest(backup))
                 raise
             return 0
-        return install(args, game, backup, emit, history, release_tag(data))
+        return install(args, game, backup, emit, history, release_tag(data), content_sha(data))
 
 
-def install(args, game, backup, emit, history=None, tag=None) -> int:
+def install(args, game, backup, emit, history=None, tag=None, data_sha=None) -> int:
     if args.uninstall:
         code = uninstall(game, backup)
         if code == 0:
             manifest = load_manifest(backup)
-            for key in ("rollback", "rollback_tag", "release_tag"):
+            for key in ("rollback", "rollback_tag", "release_tag", "content_sha"):
                 manifest.pop(key, None)
             save_manifest(backup, manifest)
             history.collect(manifest)
@@ -330,8 +330,12 @@ def install(args, game, backup, emit, history=None, tag=None) -> int:
             manifest.pop("rollback", None)
             manifest.pop("rollback_tag", None)
         manifest["release_tag"] = tag
+        if data_sha:
+            manifest["content_sha"] = data_sha
+        else:
+            manifest.pop("content_sha", None)
     else:
-        for key in ("rollback", "rollback_tag", "release_tag"):
+        for key in ("rollback", "rollback_tag", "release_tag", "content_sha"):
             manifest.pop(key, None)
     manifest.setdefault("files", {})
     manifest["game"] = "Ace Attorney Investigations Collection"
@@ -560,8 +564,9 @@ def main(argv=None) -> int:
     if args.gui or args.preview or (not arguments and sys.platform == "win32"):
         if args.console or args.check or args.uninstall or args.build_only or args.bundle:
             return fail("--gui/--preview несовместимы с консольными режимами проверки, сборки и отката.")
-        from launcher_update import cache_dir, launch_cached, release_tag
+        from launcher_update import cache_dir, content_sha, launch_cached, release_tag
         args.release_tag = release_tag(data_dir(args.data)) if not args.preview else None
+        args.content_sha = content_sha(data_dir(args.data)) if not args.preview else None
         args.update_cache = cache_dir() if args.release_tag and not args.data else None
         if args.update_cache and launch_cached(args.update_cache, args.release_tag, list(arguments)):
             return 0

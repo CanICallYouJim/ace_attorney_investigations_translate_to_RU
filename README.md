@@ -14,7 +14,7 @@
 
 [![Скачать для Windows — AAI2-RU.exe](https://img.shields.io/badge/%D0%A1%D0%BA%D0%B0%D1%87%D0%B0%D1%82%D1%8C_%D0%B4%D0%BB%D1%8F_Windows-AAI2--RU.exe-2ea44f?style=for-the-badge)](https://github.com/CanICallYouJim/ace_attorney_investigations_translate_to_RU/releases/latest/download/AAI2-RU.exe)
 
-<sub>[AAI2-RU.exe](https://github.com/CanICallYouJim/ace_attorney_investigations_translate_to_RU/releases/latest/download/AAI2-RU.exe) · [что нового в выпуске](https://github.com/CanICallYouJim/ace_attorney_investigations_translate_to_RU/releases/latest)</sub>
+<sub>[AAI2-RU.exe](https://github.com/CanICallYouJim/ace_attorney_investigations_translate_to_RU/releases/latest/download/AAI2-RU.exe) · 64 МБ · сборка от 2026-12-06 · [VirusTotal](https://www.virustotal.com/gui/file/f4c6ca98d141a20f24041f6f22b3d65d37d1dcddfd958fd592f7b512b0bd732a) · [что нового в выпуске](https://github.com/CanICallYouJim/ace_attorney_investigations_translate_to_RU/releases/latest)</sub>
 
 **После установки обязательно выберите Deutsch в настройках языка игры.**
 
@@ -127,7 +127,11 @@ https://github.com/user-attachments/assets/64a24fa3-9b13-4d8b-84c1-7dff449aa396
   как что-нибудь поменять.
 - **Открыт.** В папке [`patcher/`](patcher/) лежит ровно тот код, из которого
   собран `.exe`, и его можно запустить без `.exe` — результат будет тот же.
-- **Контрольная сумма и VirusTotal.** Сведения о файле есть в [описании выпуска](https://github.com/CanICallYouJim/ace_attorney_investigations_translate_to_RU/releases/latest#проверка-файла).
+- **Проверен на [VirusTotal](https://www.virustotal.com/gui/file/f4c6ca98d141a20f24041f6f22b3d65d37d1dcddfd958fd592f7b512b0bd732a).**
+  Крупные антивирусы (Microsoft Defender, Dr.Web, Malwarebytes и др.) считают файл
+  чистым. Единичные срабатывания у малоизвестных движков (например, 2 из 54) —
+  обычные ложные срабатывания на упаковщик PyInstaller без платной цифровой подписи;
+  SHA-256 и свежий отчёт прикладываются к каждому выпуску.
 
 </details>
 

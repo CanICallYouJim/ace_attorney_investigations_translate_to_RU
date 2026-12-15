@@ -200,28 +200,13 @@ jobs:
                   upload_url = udata["data"]
               else:
                   upload_url = "https://www.virustotal.com/api/v3/files"
-              parsed = urllib.parse.urlsplit(upload_url)
-              boundary = f"----AAI2RU-{uuid.uuid4().hex}"
-              prefix = (f"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{exe.name}\"\r\n"
-                        f"Content-Type: application/octet-stream\r\n\r\n").encode("utf-8")
-              suffix = f"\r\n--{boundary}--\r\n".encode("utf-8")
-              conn = http.client.HTTPSConnection(parsed.hostname, parsed.port or 443, timeout=300, context=ssl.create_default_context())
-              target = parsed.path + (f"?{parsed.query}" if parsed.query else "")
-              conn.putrequest("POST", target)
-              conn.putheader("Host", parsed.netloc)
-              conn.putheader("x-apikey", api_key)
-              conn.putheader("Content-Type", f"multipart/form-data; boundary={boundary}")
-              conn.putheader("Content-Length", str(len(prefix) + exe.stat().st_size + len(suffix)))
-              conn.endheaders()
-              conn.send(prefix)
-              with exe.open("rb") as fh:
-                  while chunk := fh.read(1024 * 1024):
-                      conn.send(chunk)
-              conn.send(suffix)
-              resp = conn.getresponse()
-              body = json.loads(resp.read().decode("utf-8"))
-              conn.close()
-              assert 200 <= resp.status < 300, f"upload failed: {resp.status}"
+              up = subprocess.run(
+                  ["curl.exe", "-sS", "--fail-with-body", "--max-time", "300",
+                   "-H", f"x-apikey: {api_key}", "-H", "Accept: application/json",
+                   "-F", f"file=@{exe}", upload_url],
+                  capture_output=True, text=True, encoding="utf-8", check=True,
+              )
+              body = json.loads(up.stdout)
               aid = body["data"]["id"]
               deadline = time.monotonic() + 240
               while time.monotonic() < deadline:

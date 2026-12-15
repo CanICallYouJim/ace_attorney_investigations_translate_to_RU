@@ -13,13 +13,15 @@ class LauncherBuildTest(unittest.TestCase):
     def test_windows_exe_uses_windowed_bootloader(self):
         with tempfile.TemporaryDirectory() as folder:
             out = Path(folder)
-            (out / "README.md").write_text("{{exe_mb}}", encoding="utf-8")
+            (out / "README.md").write_text("{{exe_mb}} {{exe_sha256}}", encoding="utf-8")
             (out / "AAI2-RU.exe").write_bytes(b"test")
             with patch("publish_release.subprocess.run", return_value=SimpleNamespace(returncode=0)) as run:
                 self.assertEqual(build_exe(out / "patcher", out), 0)
             command = run.call_args.args[0]
             self.assertIn("--windowed", command)
             self.assertNotIn("--console", command)
+            rendered = (out / "README.md").read_text(encoding="utf-8")
+            self.assertIn("9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08", rendered)
 
 
 class GraphicsProgressTest(unittest.TestCase):

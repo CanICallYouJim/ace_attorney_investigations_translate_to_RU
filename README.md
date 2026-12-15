@@ -250,6 +250,7 @@ Kaspersky и pip, порча UTF-8 через PowerShell, блокировка �
 | [`docs/graphics-handoff.md`](docs/graphics-handoff.md) | **Продолжаем графику с нуля** — состояние, инструменты, уже сделанные ошибки | Закрыт файл, найдена ошибка, решено имя |
 | [`docs/graphics-workflow.md`](docs/graphics-workflow.md) | Порядок работы с надписями на картинках | Уточнился приём или образец запроса |
 | [`docs/bytes-format.md`](docs/bytes-format.md) | Проблемы с разбором скриптов | Уточнён формат |
+| [`docs/forks.md`](docs/forks.md) | Механика форков, `.aai2pack`, «Мастерская» и защита бренда `by IG` | Меняется спецификация или этап реализации |
 | [`docs/environment.md`](docs/environment.md) | Что-то не запускается | Новая грабля |
 
 ## Быстрый старт

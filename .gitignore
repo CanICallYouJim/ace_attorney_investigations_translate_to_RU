@@ -63,3 +63,9 @@ work/.speakers_cache.json
 # Пакет вычитки (говорящие и семь языков из игры) живёт в отдельной ветке
 # review-pack — его туда пушит tools/export_review_pack.py; в dev ему не место.
 work/review/
+
+# Личные скиллы из приватного репо agent-skills (подключены локальными симлинками).
+.agents/skills/github-app-updates
+.agents/skills/ig-brand
+.claude/skills/github-app-updates
+.claude/skills/ig-brand

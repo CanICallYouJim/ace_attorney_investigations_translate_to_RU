@@ -166,7 +166,8 @@ def main() -> int:
                 print(f"   {name}  {size:.0f} МБ  ->  {TREE / name}")
             print(f"\nВыложить выпуск (нужен gh, иначе руками через веб-интерфейс):"
                   f"\n   gh release create {tag} \"{TREE / ASSETS[0]}\" "
-                  f"--title {tag} --notes \"Сборка от {stats.get('built', '')}\"")
+                  f"--title {tag} --notes \"Сборка от {stats.get('built', '')}\""
+                  f"\n   python tools/virustotal.py --update-release {tag}")
             print("Ссылка в витрине ведёт на /releases/latest/download/ — она заработает,\n"
                   "только когда выпуск с этим файлом существует.")
         return 0

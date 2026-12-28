@@ -102,8 +102,8 @@ jobs:
             --collect-all archspec `
             --collect-all fontTools `
             --exclude-module scipy `
+            --exclude-module numpy `
             --hidden-import etcpak `
-            --hidden-import numpy `
             --paths "$root\patcher" `
             "$root\patcher\aai2ru.py"
 

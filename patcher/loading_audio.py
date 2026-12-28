@@ -7,6 +7,10 @@ mixer or the game's audio settings.
 from __future__ import annotations
 
 import array
+try:
+    import audioop
+except ImportError:
+    audioop = None
 import ctypes
 import io
 import math
@@ -19,8 +23,6 @@ from pathlib import Path
 
 def _synthesize_chime(rate: int, channels: int) -> array.array:
     """Short triumphant chime (C5-E5-G5-C6) in PCM16, interleaved for ``channels``."""
-    import numpy as np
-
     notes = (
         (0.00, 0.55, 523.25, 0.24),
         (0.11, 0.60, 659.25, 0.24),
@@ -30,22 +32,30 @@ def _synthesize_chime(rate: int, channels: int) -> array.array:
         (0.35, 1.85, 783.99, 0.14),
     )
     total_frames = max(1, round(2.3 * rate))
-    mix = np.zeros(total_frames, dtype=np.float64)
+    mix = [0.0] * total_frames
+    two_pi = 2.0 * math.pi
+    four_pi = 4.0 * math.pi
+    inv_rate = 1.0 / rate
     for start_s, dur_s, freq, amp in notes:
         i0 = round(start_s * rate)
         n = min(round(dur_s * rate), total_frames - i0)
         if n <= 0:
             continue
-        t = np.arange(n, dtype=np.float64) / rate
-        attack = np.minimum(1.0, t / 0.012)
-        decay = np.exp(-3.2 * t / dur_s)
-        wave_val = np.sin(2.0 * math.pi * freq * t) + 0.25 * np.sin(4.0 * math.pi * freq * t)
-        mix[i0:i0 + n] += amp * attack * decay * wave_val
-    mono = np.clip(np.round(mix * 24000.0), -32768, 32767).astype(np.int16)
-    if channels > 1:
-        mono = np.repeat(mono, channels)
+        decay_k = -3.2 / dur_s
+        for k in range(n):
+            t = k * inv_rate
+            attack = 1.0 if t >= 0.012 else t / 0.012
+            mix[i0 + k] += amp * attack * math.exp(decay_k * t) * (
+                math.sin(two_pi * freq * t) + 0.25 * math.sin(four_pi * freq * t)
+            )
     out = array.array("h")
-    out.frombytes(mono.tobytes())
+    if channels <= 1:
+        out.extend(max(-32768, min(32767, round(v * 24000.0))) for v in mix)
+    else:
+        for v in mix:
+            s = max(-32768, min(32767, round(v * 24000.0)))
+            for _ in range(channels):
+                out.append(s)
     return out
 
 
@@ -137,15 +147,18 @@ class _WavePlayer:
         duck_pos = getattr(self, "duck_pos", 0)
         ducking = duck_pos < duck_total
         has_chime = chime_pcm is not None and self.chime_pos < len(chime_pcm)
-        import numpy as np
-
         if not ducking and not has_chime:
             if volume == 0:
                 return bytes(size)
             if volume == 1:
                 return block
-            arr = np.frombuffer(block, dtype=np.int16).astype(np.float32) * volume
-            return np.clip(np.rint(arr), -32768, 32767).astype(np.int16).tobytes()
+            if audioop is not None:
+                return audioop.mul(block, 2, volume)
+            samples = array.array("h")
+            samples.frombytes(block)
+            for i, s in enumerate(samples):
+                samples[i] = max(-32768, min(32767, round(s * volume)))
+            return samples.tobytes()
         if volume == 0:
             frames = size // (2 * self.channels)
             if ducking:
@@ -156,26 +169,30 @@ class _WavePlayer:
                     self.chime_pcm = None
             return bytes(size)
         ch = self.channels
-        arr = np.frombuffer(block, dtype=np.int16).astype(np.float32)
-        frames = len(arr) // ch
+        samples = array.array("h")
+        samples.frombytes(block)
+        total = len(samples)
+        frames = total // ch
         if ducking:
-            gains = np.array([self._duck_gain(duck_pos + f) for f in range(frames)], dtype=np.float32)
-            if ch > 1:
-                gains = np.repeat(gains, ch)
-            arr *= volume * gains
+            idx = 0
+            for f in range(frames):
+                scale = volume * self._duck_gain(duck_pos + f)
+                for _ in range(ch):
+                    samples[idx] = max(-32768, min(32767, round(samples[idx] * scale)))
+                    idx += 1
             self.duck_pos = min(duck_total, duck_pos + frames)
         else:
-            arr *= volume
+            for i in range(total):
+                samples[i] = max(-32768, min(32767, round(samples[i] * volume)))
         if has_chime:
-            avail = min(len(arr), len(chime_pcm) - self.chime_pos)
-            if avail > 0:
-                chime_slice = np.frombuffer(chime_pcm, dtype=np.int16, count=avail,
-                                            offset=self.chime_pos * 2).astype(np.float32)
-                arr[:avail] += chime_slice * volume
-                self.chime_pos += avail
+            chime_pos = self.chime_pos
+            avail = min(total, len(chime_pcm) - chime_pos)
+            for i in range(avail):
+                samples[i] = max(-32768, min(32767, samples[i] + round(chime_pcm[chime_pos + i] * volume)))
+            self.chime_pos = chime_pos + avail
             if self.chime_pos >= len(chime_pcm):
                 self.chime_pcm = None
-        return np.clip(np.rint(arr), -32768, 32767).astype(np.int16).tobytes()
+        return samples.tobytes()
 
     def pump(self, volume: float) -> None:
         for buffer, header in self.blocks:

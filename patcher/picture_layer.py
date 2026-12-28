@@ -586,16 +586,20 @@ def splash_placed(env, spec: dict, layer: Image.Image, texture, tree: dict, spri
     пикселей, больше 64 уровней, не больше 0,01 %, как в selftest), рамки кусков в карте
     атласа — из задания, правки префабов — «стало». Повторная установка тогда ничего не пишет,
     но немецкие префабы по-прежнему не отдаёт подмене."""
-    import numpy as np
+    from PIL import ImageChops
 
     before = texture.read().image.convert("RGBA")
     if before.size != layer.size:
         return False
     want = full_atlas(spec, layer, before, placed=True)
     shade = Image.new("RGBA", before.size, (40, 40, 48, 255))
-    a = np.asarray(Image.alpha_composite(shade, before).convert("RGB"), np.int16)
-    b = np.asarray(Image.alpha_composite(shade, want).convert("RGB"), np.int16)
-    if (np.abs(a - b).max(-1) > 64).mean() > 0.0001:
+    a = Image.alpha_composite(shade, before).convert("RGB")
+    b = Image.alpha_composite(shade, want).convert("RGB")
+    diff = ImageChops.difference(a, b)
+    r, g, b_ch = diff.split()
+    max_diff = ImageChops.lighter(ImageChops.lighter(r, g), b_ch)
+    bad = sum(max_diff.histogram()[65:])
+    if bad / (before.size[0] * before.size[1]) > 0.0001:
         return False
     rects = {atlas_key(key): rd["textureRect"] for key, rd in tree["m_RenderDataMap"]}
     for sprite_name, item in spec["куски"].items():

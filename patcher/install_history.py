@@ -1,12 +1,29 @@
 """Keep the game files replaced by the last successful translation upgrade."""
 from __future__ import annotations
 
+import hashlib
+import os
 import re
 import shutil
 from pathlib import Path
 from uuid import uuid4
 
 from local_state import digest, read_json, write_json
+
+
+def win_long_path(path: Path) -> Path:
+    """Use Windows extended-length prefix when a path nears MAX_PATH (260)."""
+    if os.name != "nt":
+        return path
+    text = str(path)
+    if text.startswith("\\\\?\\"):
+        return path
+    resolved = os.path.abspath(text)
+    if len(resolved) < 240:
+        return path
+    if resolved.startswith("\\\\"):
+        return Path("\\\\?\\UNC\\" + resolved[2:])
+    return Path("\\\\?\\" + resolved)
 
 
 def game_file(game: Path, relative: str) -> Path:
@@ -16,11 +33,26 @@ def game_file(game: Path, relative: str) -> Path:
     return candidate
 
 
+def slot_name(relative: str) -> str:
+    """Short flat filename inside a snapshot dir so Windows MAX_PATH is never hit."""
+    return hashlib.sha256(relative.encode("utf-8")).hexdigest()[:16] + ".bak"
+
+
+def snapshot_file(snapshot: Path, relative: str, entry: dict | None = None) -> Path:
+    slot = entry.get("slot") if isinstance(entry, dict) else None
+    if slot is not None:
+        if not isinstance(slot, str) or not re.fullmatch(r"[0-9a-f]{16}\.bak", slot):
+            raise ValueError("Повреждена история установки.")
+        return snapshot / slot
+    return game_file(snapshot, relative)
+
+
 def link_or_copy(source: Path, target: Path):
+    src, dst = win_long_path(source), win_long_path(target)
     try:
-        target.hardlink_to(source)
+        os.link(src, dst)
     except OSError:
-        shutil.copy2(source, target)
+        shutil.copy2(src, dst)
 
 
 class History:
@@ -48,14 +80,15 @@ class History:
         files = self.record["files"]
         if relative not in files:
             snapshot = self.snapshot(self.record["id"])
-            saved = game_file(snapshot, relative)
-            saved.parent.mkdir(parents=True, exist_ok=True)
+            slot = slot_name(relative)
+            saved = snapshot / slot
+            win_long_path(saved.parent).mkdir(parents=True, exist_ok=True)
             # Game files are replaced atomically, so the link retains the old
             # bytes without copying a whole bundle on NTFS.
             link_or_copy(target, saved)
-            if digest(saved) != before:
+            if digest(win_long_path(saved)) != before:
                 raise ValueError(f"Файл изменился во время установки: {relative}")
-            files[relative] = {"before": before, "after": [after]}
+            files[relative] = {"before": before, "after": [after], "slot": slot}
         else:
             files[relative]["after"].append(after)
         # Journal first so recovery also covers a crash during the replace.
@@ -65,12 +98,12 @@ class History:
         snapshot = self.snapshot(record["id"])
         for relative, entry in record["files"].items():
             target = game_file(self.game, relative)
-            current = digest(target)
+            current = digest(win_long_path(target))
             if recovering and current == entry["before"]:
                 continue
             after = entry["after"] if recovering else entry["after"][-1:]
-            saved = game_file(snapshot, relative)
-            if current not in after or digest(saved) != entry["before"]:
+            saved = snapshot_file(snapshot, relative, entry)
+            if current not in after or digest(win_long_path(saved)) != entry["before"]:
                 raise ValueError(f"Файл игры или резервная копия изменились: {relative}")
             yield target, saved, current, entry["before"]
 
@@ -81,7 +114,7 @@ class History:
                 for target, saved, _, _ in list(self.sources(record, recovering=True)):
                     # If space ran out, recovery can still rename each saved
                     # file back. A retry skips any file already restored.
-                    self.replace(saved, target)
+                    self.replace(win_long_path(saved), win_long_path(target))
             self.pending.unlink()
         self.collect(manifest)
 
@@ -89,7 +122,7 @@ class History:
         stage = self.folder / "restore.part"
         try:
             link_or_copy(saved, stage)
-            self.replace(stage, target)
+            self.replace(win_long_path(stage), win_long_path(target))
         finally:
             stage.unlink(missing_ok=True)
 
@@ -143,14 +176,17 @@ class History:
         shutil.copy2(previous / "manifest.json", merged / "manifest.json")
         files = {}
         for relative in old_files.keys() | new_files.keys():
-            source = previous if relative in old_files else self.snapshot(self.record["id"])
-            saved = game_file(merged, relative)
-            saved.parent.mkdir(parents=True, exist_ok=True)
-            old = game_file(source, relative)
+            from_old = relative in old_files
+            source = previous if from_old else self.snapshot(self.record["id"])
+            entry = old_files[relative] if from_old else new_files[relative]
+            slot = slot_name(relative)
+            saved = merged / slot
+            old = snapshot_file(source, relative, entry)
             link_or_copy(old, saved)
             files[relative] = {
                 "before": (old_files.get(relative) or new_files[relative])["before"],
                 "after": (new_files.get(relative) or old_files[relative])["after"][-1:],
+                "slot": slot,
             }
         write_json(merged / "files.json", {"id": id, "files": files})
         return id
@@ -159,13 +195,13 @@ class History:
         if self.folder.is_dir():
             for path in self.folder.iterdir():
                 if re.fullmatch(r"[0-9a-f]{32}", path.name) and path.name != manifest.get("rollback"):
-                    shutil.rmtree(path, ignore_errors=True)
+                    shutil.rmtree(win_long_path(path), ignore_errors=True)
 
 
 def has_legacy_translation(game: Path, manifest: dict) -> bool:
     for relative, entry in manifest.get("files", {}).items():
         current = game_file(game, relative)
         patched = entry.get("sha_patched")
-        if patched and current.is_file() and digest(current) == patched:
+        if patched and win_long_path(current).is_file() and digest(win_long_path(current)) == patched:
             return True
     return False

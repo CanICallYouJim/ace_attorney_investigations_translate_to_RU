@@ -103,6 +103,7 @@ jobs:
             --collect-all fontTools `
             --exclude-module scipy `
             --hidden-import etcpak `
+            --hidden-import numpy `
             --paths "$root\patcher" `
             "$root\patcher\aai2ru.py"
 
